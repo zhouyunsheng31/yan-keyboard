@@ -12,6 +12,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 
+import java.io.BufferedInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collections;
 import java.util.List;
@@ -77,8 +79,8 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
             @Override
             public void run() {
                 NineKeyEngine e = new NineKeyEngine();
-                try (InputStream in = getAssets().open("lexicon.tsv.gz")) {
-                    e.loadGzip(in);
+                try {
+                    loadEngineFromAssets(e);
                 } catch (Throwable t) {
                     Log.e(TAG, "Failed to load lexicon", t);
                 }
@@ -97,6 +99,37 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         }, "yan-lexicon-load");
         t.setPriority(Thread.NORM_PRIORITY - 1);
         t.start();
+    }
+
+    /**
+     * Android's asset packaging may store assets/lexicon.tsv.gz as either
+     * gzip data under its original name or as decompressed assets/lexicon.tsv
+     * (AAPT strips the .gz suffix). Detect by gzip magic bytes and accept all
+     * known names so the keyboard still works however the asset is packaged.
+     */
+    private void loadEngineFromAssets(NineKeyEngine target) throws IOException {
+        String[] names = {"lexicon.tsv.gz", "lexicon.tsv", "lexicon.bin"};
+        for (String name : names) {
+            InputStream raw = null;
+            try {
+                raw = getAssets().open(name);
+            } catch (IOException missing) {
+                continue;
+            }
+            try (BufferedInputStream in = new BufferedInputStream(raw, 1 << 16)) {
+                in.mark(2);
+                int b0 = in.read();
+                int b1 = in.read();
+                in.reset();
+                if (b0 == 0x1f && b1 == 0x8b) {
+                    target.loadGzip(in);
+                } else {
+                    target.loadTsv(in);
+                }
+                return;
+            }
+        }
+        throw new IOException("lexicon asset not found");
     }
 
     @Override
