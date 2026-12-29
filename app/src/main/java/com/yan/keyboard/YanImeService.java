@@ -15,6 +15,7 @@ import android.widget.FrameLayout;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -39,6 +40,9 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     private volatile WubiEngine engine;
     private boolean engineLoading = false;
     private final Object engineLock = new Object();
+    private volatile RimeEngine rime;
+    private boolean rimeLoading = false;
+    private final Object rimeLock = new Object();
 
     private final StringBuilder buffer = new StringBuilder();
     private List<WubiEngine.Candidate> candidates = Collections.emptyList();
@@ -73,13 +77,20 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         destroyed = true;
         inputSeq++;
         cancelAi();
+        RimeEngine r = rime;
+        rime = null;
+        if (r != null) r.close();
         if (aiExecutor != null) aiExecutor.shutdownNow();
         super.onDestroy();
     }
 
     private void startEngineLoad() {
         synchronized (engineLock) {
-            if (engineLoading || engine != null) return;
+            if (engineLoading) return;
+            if (engine != null) {
+                startRimeLoad();
+                return;
+            }
             engineLoading = true;
         }
         Thread t = new Thread(new Runnable() {
@@ -95,6 +106,7 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
                     engine = e;
                     engineLoading = false;
                 }
+                startRimeLoad();
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -107,6 +119,37 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
                 });
             }
         }, "yan-wubi-load");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        t.start();
+    }
+
+    private void startRimeLoad() {
+        synchronized (rimeLock) {
+            if (rimeLoading || rime != null) return;
+            rimeLoading = true;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                RimeEngine loaded = RimeEngine.open(YanImeService.this);
+                synchronized (rimeLock) {
+                    rime = loaded;
+                    rimeLoading = false;
+                }
+                if (loaded != null) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (destroyed) return;
+                            if (buffer.length() > 0) {
+                                refreshLocal();
+                                scheduleAi();
+                            }
+                        }
+                    });
+                }
+            }
+        }, "yan-rime-load");
         t.setPriority(Thread.NORM_PRIORITY - 1);
         t.start();
     }
@@ -332,21 +375,53 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
                 ? PersonalMemoryStore.get(this).value() : PersonalMemory.EMPTY;
     }
 
-    private void refreshLocal() {
+    private List<WubiEngine.Candidate> computeCandidates() {
+        String digits = buffer.toString();
+        List<WubiEngine.Candidate> out = new ArrayList<>();
+        RimeEngine r = rime;
+        if (r != null && digits.length() >= WubiEngine.CODE_LEN) {
+            int blocks = Math.min(digits.length() / WubiEngine.CODE_LEN, WubiEngine.MAX_BLOCKS);
+            String complete = digits.substring(0, blocks * WubiEngine.CODE_LEN);
+            String tail = digits.substring(blocks * WubiEngine.CODE_LEN);
+            List<String> texts = r.candidates(complete, blocks, 5);
+            for (int i = 0; i < texts.size(); i++) {
+                String sentence = texts.get(i);
+                if (PersonalMemory.isHanText(sentence)) {
+                    out.add(new WubiEngine.Candidate(sentence + tail, 1000.0 - i));
+                }
+            }
+        }
         WubiEngine e = engine;
+        if (e != null && e.isLoaded()) {
+            List<WubiEngine.Candidate> local = e.decode(digits, activeMemory(), manualCandidates);
+            for (WubiEngine.Candidate cand : local) {
+                boolean duplicate = false;
+                for (WubiEngine.Candidate existing : out) {
+                    if (existing.text.equals(cand.text)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) out.add(cand);
+            }
+        }
+        return out;
+    }
+
+    private void refreshLocal() {
         if (buffer.length() == 0) {
             candidates = Collections.emptyList();
             cycleIndex = 0;
             applyDisplay();
             return;
         }
-        if (e == null || !e.isLoaded()) {
+        if ((engine == null || !engine.isLoaded()) && rime == null) {
             candidates = Collections.emptyList();
             cycleIndex = 0;
             applyDisplay();
             return;
         }
-        candidates = e.decode(buffer.toString(), activeMemory(), manualCandidates);
+        candidates = computeCandidates();
         if (cycleIndex >= candidates.size()) cycleIndex = 0;
         applyDisplay();
     }
@@ -670,10 +745,9 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         if (buffer.length() == 0) return;
         cancelAi();
         String shown = computeDisplayText();
-        WubiEngine e = engine;
-        if (!manualCandidates && e != null && e.isLoaded()) {
+        if (!manualCandidates) {
             manualCandidates = true;
-            candidates = e.decode(buffer.toString(), activeMemory(), true);
+            refreshLocal();
         }
         aiText = null;
         cycleIndex = 0;

@@ -10,7 +10,104 @@ permissions:
   contents: read
 
 jobs:
+  rime-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ninja-build curl
+      - name: Clone pinned librime + octagram + boost headers
+        run: |
+          git clone --depth 1 --branch 1.19.0 --recurse-submodules --shallow-submodules https://github.com/rime/librime.git /tmp/librime
+          test "$(git -C /tmp/librime rev-parse HEAD)" = 49c36d6d1b637962900ac0be4e9fc78b5c09ef33
+          mkdir -p /tmp/librime/plugins/octagram
+          git init /tmp/librime/plugins/octagram
+          git -C /tmp/librime/plugins/octagram fetch --depth 1 https://github.com/lotem/librime-octagram.git 57d18b9f58e5284bd891d559f6bdd16cf60341e9
+          git -C /tmp/librime/plugins/octagram checkout FETCH_HEAD
+          curl -fsSL --retry 2 --max-time 180 https://archives.boost.io/release/1.83.0/source/boost_1_83_0.tar.bz2 -o /tmp/boost.tar.bz2
+          tar -xjf /tmp/boost.tar.bz2 -C /tmp boost_1_83_0/boost
+          echo "BOOST_ROOT=/tmp/boost_1_83_0" >> "$GITHUB_ENV"
+      - name: Find NDK
+        run: |
+          if [ -d "$ANDROID_HOME/ndk" ] && ls "$ANDROID_HOME/ndk"/* >/dev/null 2>&1; then
+            NDK=$(ls -d "$ANDROID_HOME/ndk"/* | sort -V | tail -1)
+          else
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          echo "NDK=$NDK" >> "$GITHUB_ENV"
+      - name: Configure and build libyanrime.so
+        run: |
+          cmake -S app/src/main/jni -B /tmp/yanrime-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DRIME_SRC=/tmp/librime \
+            -DCMAKE_POLICY_DEFAULT_CMP0144=NEW \
+            -DBOOST_ROOT="$BOOST_ROOT" -DBoost_ROOT="$BOOST_ROOT" \
+            -DBoost_INCLUDE_DIR="$BOOST_ROOT" -DBoost_NO_SYSTEM_PATHS=ON
+          cmake --build /tmp/yanrime-build --target yanrime --parallel 4
+          mkdir -p /tmp/yanrime-dist/arm64-v8a
+          cp /tmp/yanrime-build/libyanrime.so /tmp/yanrime-dist/arm64-v8a/
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded /tmp/yanrime-dist/arm64-v8a/libyanrime.so
+          file /tmp/yanrime-dist/arm64-v8a/libyanrime.so
+          ls -la /tmp/yanrime-dist/arm64-v8a/libyanrime.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yanrime-arm64
+          path: /tmp/yanrime-dist
+          retention-days: 7
+
+  rime-data:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies and pinned Linux librime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends cmake ninja-build libyaml-cpp-dev libleveldb-dev libmarisa-dev libopencc-dev libx11-dev libboost1.74-dev
+          curl -fsSL --retry 2 --max-time 120 https://archives.boost.io/release/1.83.0/source/boost_1_83_0.tar.bz2 -o /tmp/boost.tar.bz2
+          tar -xjf /tmp/boost.tar.bz2 -C /tmp
+          git clone --depth 1 --branch 1.19.0 --recurse-submodules --shallow-submodules https://github.com/rime/librime.git /tmp/librime
+          test "$(git -C /tmp/librime rev-parse HEAD)" = 49c36d6d1b637962900ac0be4e9fc78b5c09ef33
+          git init /tmp/librime/plugins/octagram
+          git -C /tmp/librime/plugins/octagram fetch --depth 1 https://github.com/lotem/librime-octagram.git 57d18b9f58e5284bd891d559f6bdd16cf60341e9
+          git -C /tmp/librime/plugins/octagram checkout FETCH_HEAD
+      - name: Compile Linux librime toolchain
+        run: |
+          cmake -S /tmp/librime -B /tmp/librime/build -G Ninja \
+            -DBOOST_ROOT=/tmp/boost_1_83_0 -DBoost_NO_SYSTEM_PATHS=ON \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/rime-dist \
+            -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TEST=OFF -DBUILD_TOOLS=OFF \
+            -DBUILD_MERGED_PLUGINS=ON
+          cmake --build /tmp/librime/build --parallel 4
+          cmake --install /tmp/librime/build
+          cc -O2 -Wall tools/rime/rime_tool.c -I/tmp/rime-dist/include -L/tmp/rime-dist/lib -Wl,-rpath,/tmp/rime-dist/lib -lrime -o /tmp/rime_tool
+      - name: Fetch dictionary sources and compile profile
+        run: |
+          bash tools/rime/fetch_sources.sh /tmp/rime-src
+          python3 tools/rime/build_data.py --sources /tmp/rime-src --work /tmp/profile
+          timeout 180 /tmp/rime_tool deploy /tmp/profile
+          du -sh /tmp/profile/build
+      - name: Smoke-test prebuilt profile without deploy
+        run: |
+          mkdir -p /tmp/runtime/build
+          cp -a /tmp/profile/build/. /tmp/runtime/build/
+          cp /tmp/profile/default.yaml /tmp/runtime/
+          cp /tmp/profile/yan_t9.schema.yaml /tmp/runtime/
+          timeout 60 /tmp/rime_tool query /tmp/runtime 97498241 /tmp/runtime | grep -E '^input=|^1\s|^2\s' | head -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rime-data
+          path: /tmp/runtime
+          retention-days: 7
+
   build:
+    needs: [ rime-native, rime-data ]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -27,6 +124,27 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Download Rime native library
+        uses: actions/download-artifact@v4
+        with:
+          name: yanrime-arm64
+          path: rime-dist
+
+      - name: Download Rime data
+        uses: actions/download-artifact@v4
+        with:
+          name: rime-data
+          path: rime-data
+
+      - name: Install Rime assets and native library
+        run: |
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cp rime-dist/arm64-v8a/libyanrime.so app/src/main/jniLibs/arm64-v8a/
+          mkdir -p app/src/main/assets/rime
+          cp -a rime-data/. app/src/main/assets/rime/
+          rm -f app/src/main/assets/rime/user.yaml
+          ls -la app/src/main/jniLibs/arm64-v8a app/src/main/assets/rime app/src/main/assets/rime/build
 
       - name: Unit tests and debug APK
         run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace

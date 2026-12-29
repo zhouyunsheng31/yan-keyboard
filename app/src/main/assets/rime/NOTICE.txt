@@ -1,0 +1,24 @@
+妍键盘内置 Rime 词库（阶段 B）许可与来源说明
+================================================
+
+本 APK 内与 Rime 相关的文件包括：
+- librime 1.19.0（commit 49c36d6d1b637962900ac0be4e9fc78b5c09ef33）
+- librime-octagram（commit 57d18b9f58e5284bd891d559f6bdd16cf60341e9）
+- 白霜词库 / 雾凇词库来源的 9 键五笔合并词表（由 rime-wubi-sentence 仓库
+  commit 584a9d9a916cbed41265d4e1a7b29d83217c3c98 的 8105 / 41448 / base / ext
+  四个 dict.yaml 生成）
+- 五笔 86 字码与频率：源自 rime-wubi / jieba 单字频（本项目既有资产）
+
+上游许可：
+- librime: BSD-3-Clause，https://github.com/rime/librime/blob/1.19.0/LICENSE
+- librime-octagram: BSD-3-Clause，https://github.com/lotem/librime-octagram/blob/57d18b9f58e5284bd891d559f6bdd16cf60341e9/LICENSE
+- 白霜（rime-frost）: GPL-3.0，https://github.com/gaboolic/rime-frost/blob/HEAD/LICENSE
+- 雾凇（rime-ice）: GPL-3.0，https://github.com/iDvel/rime-ice/blob/HEAD/LICENSE
+- rime-wubi-sentence: 顶层 MIT，但其词表头列明白霜/雾凇/八股文/腾讯等来源；
+  归并词频数据按 GPL-3.0 义务分发，详见上游仓库许可与词表头。
+- rime-wubi: LGPL-3.0，https://github.com/rime/rime-wubi/blob/HEAD/LICENSE
+
+本 APK 仅打包编译后的词表数据（build/yan_t9.*.bin 等）与构建配方
+（仓库内 tools/rime/ 与 GitHub Actions workflow），未捆绑八股文/万象语法模型。
+如需再分发或修改本词库数据，请遵循 GPL-3.0 等上游许可并保留上述来源。
+完整 GPL-3.0 文本：https://www.gnu.org/licenses/gpl-3.0.txt
