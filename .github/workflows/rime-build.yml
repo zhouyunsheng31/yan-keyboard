@@ -47,7 +47,9 @@ jobs:
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
             -DCMAKE_BUILD_TYPE=Release \
             -DRIME_SRC=/tmp/librime \
-            -DBOOST_ROOT="$BOOST_ROOT" -DBoost_NO_SYSTEM_PATHS=ON
+            -DCMAKE_POLICY_DEFAULT_CMP0144=NEW \
+            -DBOOST_ROOT="$BOOST_ROOT" -DBoost_ROOT="$BOOST_ROOT" \
+            -DBoost_INCLUDE_DIR="$BOOST_ROOT" -DBoost_NO_SYSTEM_PATHS=ON
           cmake --build /tmp/yanrime-build --target yanrime --parallel 4
           mkdir -p /tmp/yanrime-dist/arm64-v8a
           cp /tmp/yanrime-build/libyanrime.so /tmp/yanrime-dist/arm64-v8a/
