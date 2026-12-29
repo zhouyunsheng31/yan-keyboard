@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * 妍键盘: offline 9-key Wubi 86 IME with continuous best-reading composing
@@ -43,12 +44,14 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     private List<WubiEngine.Candidate> candidates = Collections.emptyList();
     private int cycleIndex = 0;
     private String aiText = null;
-    private String displayText = "";
+    private String editorContext = "";
+    private boolean manualCandidates;
     private long inputSeq = 0;
     private long aiSeq = 0;
     private Runnable pendingAi;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ExecutorService aiExecutor;
+    private Future<?> aiTask;
     private ModelClient modelClient;
     private boolean destroyed = false;
 
@@ -151,6 +154,12 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     }
 
     @Override
+    public void onStartInput(EditorInfo info, boolean restarting) {
+        super.onStartInput(info, restarting);
+        resetInputState(false);
+    }
+
+    @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         resetInputState(false);
@@ -163,9 +172,30 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     }
 
     @Override
+    public void onFinishInputView(boolean finishingInput) {
+        cancelAi();
+        super.onFinishInputView(finishingInput);
+    }
+
+    @Override
     public void onFinishInput() {
         resetInputState(true);
         super.onFinishInput();
+    }
+
+    @Override
+    public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd,
+                                  int candidatesStart, int candidatesEnd) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+                candidatesStart, candidatesEnd);
+        // Ignore callbacks that don't indicate a selection move, and editors that don't
+        // report composing bounds. If the user moves out of a reported composing region,
+        // finish it and don't let a late model reply replace text at the new cursor.
+        if (buffer.length() > 0 && candidatesEnd >= 0
+                && (newSelStart != oldSelStart || newSelEnd != oldSelEnd)
+                && (newSelStart != candidatesEnd || newSelEnd != candidatesEnd)) {
+            resetInputState(true);
+        }
     }
 
     @Override
@@ -239,13 +269,14 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
 
     // ------------------------------------------------------------ state / decode
 
-    private void resetInputState(boolean clearComposing) {
+    private void resetInputState(boolean finishComposing) {
+        boolean hadBuffer = buffer.length() > 0;
         clearBufferOnly();
-        if (clearComposing) {
+        if (finishComposing && hadBuffer) {
             InputConnection ic = getCurrentInputConnection();
             if (ic != null) {
                 try {
-                    ic.setComposingText("", 1);
+                    ic.finishComposingText();
                 } catch (Throwable ignored) {
                 }
             }
@@ -268,6 +299,10 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
             mainHandler.removeCallbacks(pendingAi);
             pendingAi = null;
         }
+        if (aiTask != null) {
+            aiTask.cancel(true);
+            aiTask = null;
+        }
         ModelClient mc = modelClient;
         if (mc != null) mc.cancel();
     }
@@ -283,14 +318,20 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     }
 
     private void applyDisplay() {
-        displayText = computeDisplayText();
-        applyComposing(displayText);
+        applyComposing(computeDisplayText());
         if (keyboardView != null) {
-            keyboardView.setAltAvailable(candidates.size() > 1 || aiText != null);
+            keyboardView.setAltAvailable(candidates.size() > 1 || aiText != null
+                    || (!manualCandidates && buffer.length() >= 3));
         }
     }
 
     /** Local Wubi lookup + beam sentence; synchronous and fast (<= 12 blocks). */
+    private PersonalMemory activeMemory() {
+        return EditorPrivacy.permitsPersonalization(getCurrentInputEditorInfo())
+                && ModelSettings.isMemoryEnabled(this)
+                ? PersonalMemoryStore.get(this).value() : PersonalMemory.EMPTY;
+    }
+
     private void refreshLocal() {
         WubiEngine e = engine;
         if (buffer.length() == 0) {
@@ -305,23 +346,39 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
             applyDisplay();
             return;
         }
-        candidates = e.decode(buffer.toString());
+        candidates = e.decode(buffer.toString(), activeMemory(), manualCandidates);
         if (cycleIndex >= candidates.size()) cycleIndex = 0;
         applyDisplay();
     }
 
-    private void onBufferChanged(boolean resetCycle) {
+    private void onBufferChanged(boolean editing) {
         cancelAi();
         inputSeq++;
-        if (resetCycle) cycleIndex = 0;
+        cycleIndex = 0;
+        manualCandidates = editing;
         aiText = null;
         refreshLocal();
         if (buffer.length() > 0) scheduleAi();
     }
 
+    private boolean allowsAi() {
+        return EditorPrivacy.permitsPersonalization(getCurrentInputEditorInfo())
+                && ModelSettings.isAiEnabled(this);
+    }
+
+    private String readOptionalContext() {
+        if (!allowsAi() || !ModelSettings.isContextEnabled(this) || !ModelSettings.isConfigured(this)) return "";
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return "";
+        try {
+            return EditorContext.redact(ic.getTextBeforeCursor(EditorContext.WINDOW, 0));
+        } catch (RuntimeException unsupported) {
+            return "";
+        }
+    }
+
     private void scheduleAi() {
-        if (destroyed) return;
-        if (!ModelSettings.isAiEnabled(this)) return;
+        if (destroyed || !allowsAi()) return;
         String key = ModelSettings.getApiKey(this);
         if (key == null || key.trim().isEmpty()) return;
         WubiEngine e = engine;
@@ -346,40 +403,51 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
 
     private void startAiRequest(final String digits, final long seq, final long token) {
         if (destroyed || seq != inputSeq || token != aiSeq) return;
-        if (!ModelSettings.isAiEnabled(this)) return;
+        if (!allowsAi()) return;
         final String key = ModelSettings.getApiKey(this);
         if (key == null || key.trim().isEmpty()) return;
-        final String model = ModelSettings.getModel(this);
+        final ModelSettings.Engine selected = ModelSettings.getEngine(this);
+        final String model = ModelSettings.getModel(this, selected);
         final String effort = ModelSettings.getEffort(this);
+        final String context = ModelSettings.isContextEnabled(this) ? editorContext : "";
         final WubiEngine e = engine;
         if (e == null || !e.isLoaded()) return;
         final List<WubiEngine.Block> blocks = e.blocks(digits);
         if (ModelPrompt.completeBlockCount(blocks) == 0) return;
-        final String localTop1 = candidates.isEmpty() ? digits : candidates.get(0).text;
+        final JevPrompt.Request jev;
+        if (selected == ModelSettings.Engine.JEV) {
+            jev = JevPrompt.selection(model, context, blocks, candidates);
+            if (jev.options.size() < 2) return; // No decision to make; save a network request.
+        } else {
+            jev = null;
+            boolean ambiguous = false;
+            for (WubiEngine.Block b : blocks) {
+                if (!b.complete) continue;
+                if (b.candidates.isEmpty()) return;  // Don't ask the model to invent a code match.
+                ambiguous |= b.candidates.size() > 1;
+            }
+            if (!ambiguous) return;
+        }
         final ModelClient mc = modelClient;
         final ExecutorService ex = aiExecutor;
         if (mc == null || ex == null) return;
         try {
-            ex.execute(new Runnable() {
-                @Override
-                public void run() {
-                    final ModelClient.Result res = mc.chooseSentence(key, model, effort, blocks);
-                    if (res == null || !res.success) return;
-                    final String composed = ModelPrompt.applyToLocalTop1(res.content, blocks, localTop1);
-                    if (composed == null || composed.isEmpty()) return;
-                    mainHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (destroyed || seq != inputSeq || token != aiSeq) return;
-                            if (!digits.equals(buffer.toString())) return;
-                            aiText = composed;
-                            applyDisplay();
-                        }
-                    });
-                }
+            aiTask = ex.submit(() -> {
+                if (Thread.currentThread().isInterrupted()) return;
+                ModelClient.Result res = jev != null ? mc.chooseJev(key, jev)
+                        : mc.chooseSentence(key, model, effort, blocks, context);
+                if (res == null || !res.success) return;
+                String composed = jev != null ? res.content : ModelPrompt.validateReply(res.content, blocks);
+                if (composed == null || composed.isEmpty()) return;
+                mainHandler.post(() -> {
+                    if (destroyed || seq != inputSeq || token != aiSeq || !allowsAi()) return;
+                    if (!digits.equals(buffer.toString()) || composed.equals(computeDisplayText())) return;
+                    aiText = composed;
+                    applyDisplay();
+                });
             });
-        } catch (Throwable ignored) {
-            // executor shut down
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Executor shut down.
         }
     }
 
@@ -397,7 +465,10 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         clearBufferOnly();
         if (ic != null && text != null && !text.isEmpty()) {
             try {
-                ic.commitText(text, 1);
+                if (ic.commitText(text, 1) && EditorPrivacy.permitsPersonalization(getCurrentInputEditorInfo())
+                        && ModelSettings.isMemoryEnabled(this)) {
+                    PersonalMemoryStore.get(this).learn(text);
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "commitText failed", t);
             }
@@ -412,7 +483,8 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         candidates = Collections.emptyList();
         cycleIndex = 0;
         aiText = null;
-        displayText = "";
+        editorContext = "";
+        manualCandidates = false;
         lastSpaceTime = 0;
         if (keyboardView != null) keyboardView.setAltAvailable(false);
     }
@@ -468,8 +540,9 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         if (keyboardView.getMode() != KeyboardView.MODE_CN) return;
         if (digit < '1' || digit > '9') return;
         if (buffer.length() >= WubiEngine.MAX_DIGITS) return;
+        if (buffer.length() == 0) editorContext = readOptionalContext();
         buffer.append(digit);
-        onBufferChanged(true);
+        onBufferChanged(false);
     }
 
     private void onTextKey(String text) {
@@ -596,23 +669,19 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     private void onAlt() {
         if (buffer.length() == 0) return;
         cancelAi();
-        if (candidates.isEmpty()) {
-            if (aiText != null) {
-                aiText = null;
-                applyDisplay();
-            }
-            return;
+        String shown = computeDisplayText();
+        WubiEngine e = engine;
+        if (!manualCandidates && e != null && e.isLoaded()) {
+            manualCandidates = true;
+            candidates = e.decode(buffer.toString(), activeMemory(), true);
         }
-        if (aiText != null) {
-            // Drop the model reading and move to the next local reading.
-            aiText = null;
-            cycleIndex = candidates.size() > 1 ? 1 : 0;
-        } else {
-            if (candidates.size() <= 1) {
-                if (keyboardView != null) keyboardView.setAltAvailable(false);
-                return;
+        aiText = null;
+        cycleIndex = 0;
+        for (int i = 0; i < candidates.size(); i++) {
+            if (candidates.get(i).text.equals(shown)) {
+                cycleIndex = (i + 1) % candidates.size();
+                break;
             }
-            cycleIndex = (cycleIndex + 1) % candidates.size();
         }
         applyDisplay();
     }

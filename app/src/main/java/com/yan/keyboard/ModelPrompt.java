@@ -9,7 +9,7 @@ public final class ModelPrompt {
 
     public static final String SYSTEM_PROMPT =
             "你是中文输入法解码器。用户用五笔九键键盘输入，下面给出每个输入单元的键码和候选字。"
-                    + "请根据整句上下文和语义，为每个单元选出最可能的一个字，拼成完整中文句子。"
+                    + "请根据整句上下文和语义，从每个单元给出的候选中选出最可能的一个字，拼成完整中文句子。"
                     + "即使句中可能夹有英文，也只输出汉字，不要任何解释、数字、空格或标点，"
                     + "输出字数与输入单元数一致。";
 
@@ -21,7 +21,12 @@ public final class ModelPrompt {
      * "序号. 键码 四位数字 候选：字/字/...". Pending tail blocks are skipped.
      */
     public static String buildUserPrompt(List<WubiEngine.Block> blocks) {
-        StringBuilder sb = new StringBuilder();
+        return buildUserPrompt(blocks, "");
+    }
+
+    static String buildUserPrompt(List<WubiEngine.Block> blocks, String context) {
+        StringBuilder sb = new StringBuilder(EditorContext.prefix(context));
+        if (sb.length() > 0) sb.append("当前输入：\n");
         sb.append("每个输入单元按顺序对应句子里的一个字，请输出完整句子（只输出汉字）：\n");
         int idx = 0;
         boolean first = true;
@@ -69,32 +74,28 @@ public final class ModelPrompt {
         return sb.toString();
     }
 
-    /**
-     * Turns a raw model reply into composing text for the current blocks.
-     * Returns null when no Han character can be used (caller falls back to the
-     * local top1). Extra Han chars are truncated; missing ones are padded from
-     * localTop1. Any pending tail digits are appended verbatim.
-     */
-    public static String applyToLocalTop1(String rawModelText, List<WubiEngine.Block> blocks,
-                                          String localTop1) {
-        if (blocks == null) return null;
-        int n = completeBlockCount(blocks);
-        if (n <= 0) return null;
-        String han = extractHan(rawModelText);
-        if (han.isEmpty()) return null;
-        if (han.length() > n) han = han.substring(0, n);
-        StringBuilder tail = new StringBuilder();
-        for (WubiEngine.Block b : blocks) {
-            if (b != null && !b.complete) tail.append(b.digits);
+    static String pendingTail(List<WubiEngine.Block> blocks) {
+        for (WubiEngine.Block b : blocks) if (!b.complete) return b.digits;
+        return "";
+    }
+
+    /** Only accept a complete reply whose characters are valid for each strict block. */
+    static String validateReply(String raw, List<WubiEngine.Block> blocks) {
+        String han = extractHan(raw);
+        if (han.isEmpty() || han.length() != completeBlockCount(blocks)) return null;
+        int i = 0;
+        for (WubiEngine.Block block : blocks) {
+            if (!block.complete) continue;
+            char ch = han.charAt(i++);
+            boolean found = false;
+            for (WubiEngine.CharCand candidate : block.candidates) {
+                if (candidate.ch.charAt(0) == ch) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return null;
         }
-        String local = localTop1 == null ? "" : localTop1;
-        StringBuilder out = new StringBuilder(n + tail.length());
-        out.append(han);
-        for (int i = han.length(); i < n; i++) {
-            char c = i < local.length() ? local.charAt(i) : WubiEngine.UNKNOWN_CHAR;
-            out.append(c);
-        }
-        out.append(tail);
-        return out.toString();
+        return han + pendingTail(blocks);
     }
 }

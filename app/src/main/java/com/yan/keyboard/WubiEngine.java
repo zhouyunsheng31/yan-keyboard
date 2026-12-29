@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
@@ -74,10 +75,16 @@ public class WubiEngine {
     public static final class Candidate {
         public final String text;
         public final double score;
+        public final boolean corrected;
 
         public Candidate(String text, double score) {
+            this(text, score, false);
+        }
+
+        Candidate(String text, double score, boolean corrected) {
             this.text = text;
             this.score = score;
+            this.corrected = corrected;
         }
 
         @Override
@@ -98,13 +105,21 @@ public class WubiEngine {
 
     private static final class State {
         final String text;
-        final double score;
+        final double base;
+        final double bonus;
 
-        State(String text, double score) {
+        State(String text, double base, double bonus) {
             this.text = text;
-            this.score = score;
+            this.base = base;
+            this.bonus = bonus;
         }
+
+        double score() { return base + bonus; }
     }
+
+    private static final int FEW_STRICT = 5;
+    private static final int CORRECTION_LIMIT = 8;
+    private static final int EDIT_CHAR_LIMIT = 32;
 
     private Map<String, Entry[]> index = Collections.emptyMap();
     private boolean loaded = false;
@@ -280,80 +295,154 @@ public class WubiEngine {
         return out;
     }
 
-    /**
-     * Decodes the buffer into up to 20 whole-sentence local readings, best
-     * first. A pending tail is appended verbatim to every candidate (and when
-     * no block is complete yet the single candidate is the pending digits).
-     */
     public List<Candidate> decode(String rawDigits) {
+        return decode(rawDigits, PersonalMemory.EMPTY, false);
+    }
+
+    /** One edit at most. Manual expansion never removes a strict candidate. */
+    List<Candidate> decode(String rawDigits, PersonalMemory memory, boolean manual) {
         if (!loaded) return Collections.emptyList();
-        String digits = normalizeDigits(rawDigits);
-        if (digits.isEmpty()) return Collections.emptyList();
-        if (digits.length() > MAX_DIGITS) digits = digits.substring(0, MAX_DIGITS);
-        List<Block> blocks = blocks(digits);
+        List<Block> blocks = blocks(rawDigits);
         if (blocks.isEmpty()) return Collections.emptyList();
-
-        int completeCount = 0;
-        String pendingTail = "";
-        for (Block b : blocks) {
-            if (b.complete) completeCount++;
-            else pendingTail = b.digits;
+        Block last = blocks.get(blocks.size() - 1);
+        int count = blocks.size() - (last.complete ? 0 : 1);
+        String tail = last.complete ? "" : last.digits;
+        int misses = 0;
+        List<State> strict = initial();
+        for (int i = 0; i < count; i++) {
+            Block b = blocks.get(i);
+            if (b.candidates.isEmpty()) misses++;
+            strict = extend(strict, b.candidates, memory, i + 1 == count, true);
         }
-        if (completeCount == 0) {
-            return Collections.singletonList(new Candidate(pendingTail, 0.0));
-        }
+        prune(strict, MAX_CANDIDATES);
+        Map<String, Candidate> out = new LinkedHashMap<>();
+        if (misses == 0) append(out, strict, tail, false, MAX_CANDIDATES);
 
-        List<State> beam = new ArrayList<>();
-        beam.add(new State("", 0.0));
-        for (int bi = 0; bi < completeCount; bi++) {
-            Block b = blocks.get(bi);
-            List<CharCand> cands = b.candidates;
-            List<State> next = new ArrayList<>(beam.size() * EXPAND_PER_BLOCK);
-            if (cands.isEmpty()) {
-                for (State st : beam) {
-                    next.add(new State(st.text + UNKNOWN_CHAR, st.score));
-                }
-            } else {
-                int cnt = Math.min(cands.size(), EXPAND_PER_BLOCK);
-                for (State st : beam) {
-                    for (int k = 0; k < cnt; k++) {
-                        CharCand cc = cands.get(k);
-                        double sc = st.score + Math.log(cc.freq + 1.0);
-                        next.add(new State(st.text + cc.ch, sc));
-                    }
-                }
+        if ((manual || out.size() < FEW_STRICT) && count > 0 && misses <= 1) {
+            List<State> unchanged = initial();
+            List<State> changed = Collections.emptyList();
+            for (int i = 0; i < count; i++) {
+                Block b = blocks.get(i);
+                boolean lastChar = i + 1 == count;
+                List<State> next = extend(changed, b.candidates, memory, lastChar, false);
+                next.addAll(extendEdits(unchanged, b.digits, memory, lastChar));
+                prune(next, BEAM);
+                changed = next;
+                unchanged = extend(unchanged, b.candidates, memory, lastChar, false);
             }
-            prune(next, BEAM);
-            beam = next;
+            append(out, changed, tail, true, out.size() + CORRECTION_LIMIT);
         }
+        if (misses > 0 && out.isEmpty()) append(out, strict, tail, false, MAX_CANDIDATES);
 
-        List<State> finals = new ArrayList<>(beam);
-        prune(finals, MAX_CANDIDATES);
-        List<Candidate> out = new ArrayList<>(finals.size());
-        for (State st : finals) {
-            out.add(new Candidate(st.text + pendingTail, st.score));
+        // A 3- or 5-press sequence also looks like an ordinary unfinished input.
+        // Only test those shifted boundaries on explicit 换读 / editing, and after
+        // the user's current reading. All other blocks must still match strictly.
+        if (manual && (tail.length() == 3 || tail.length() == 1)) {
+            String raw = normalizeDigits(rawDigits);
+            String digits = raw.substring(0, Math.min(raw.length(), MAX_DIGITS));
+            int size = tail.length() == 3 ? 3 : 5;
+            List<State> resegmented = new ArrayList<>();
+            for (int pos = 0; pos + size <= digits.length(); pos += CODE_LEN) {
+                resegmented.addAll(decodeShifted(digits, pos, size, memory));
+            }
+            prune(resegmented, BEAM);
+            append(out, resegmented, "", true, out.size() + CORRECTION_LIMIT);
         }
+        return new ArrayList<>(out.values());
+    }
+
+    private static void append(Map<String, Candidate> out, List<State> states,
+                               String tail, boolean corrected, int limit) {
+        for (State st : states) {
+            if (out.size() >= limit) break;
+            String value = st.text + tail;
+            if (!out.containsKey(value)) out.put(value, new Candidate(value, st.score(), corrected));
+        }
+    }
+
+    private static List<State> initial() {
+        return Collections.singletonList(new State("", 0, 0));
+    }
+
+    private static State advance(State current, String ch, double weight,
+                                 PersonalMemory memory, boolean last) {
+        String text = current.text + ch;
+        return new State(text, current.base + weight,
+                Math.max(current.bonus, memory.bonus(text, last)));
+    }
+
+    private static List<State> extend(List<State> states, List<CharCand> options,
+                                      PersonalMemory memory, boolean last, boolean allowUnknown) {
+        List<State> next = new ArrayList<>();
+        int width = Math.min(options.size(), memory.isEmpty() ? EXPAND_PER_BLOCK : MAX_PER_CODE);
+        for (State state : states) {
+            if (width == 0 && allowUnknown) {
+                next.add(advance(state, String.valueOf(UNKNOWN_CHAR), 0, memory, last));
+            }
+            for (int i = 0; i < width; i++) {
+                CharCand c = options.get(i);
+                next.add(advance(state, c.ch, Math.log1p(c.freq), memory, last));
+            }
+        }
+        prune(next, BEAM);
+        return next;
+    }
+
+    private List<State> extendEdits(List<State> states, String observed,
+                                    PersonalMemory memory, boolean last) {
+        List<State> out = new ArrayList<>();
+        if (states.isEmpty()) return out;
+        Map<String, Double> chars = new HashMap<>();
+        for (Map.Entry<String, Double> variant : SlipModel.reverse(observed).entrySet()) {
+            Entry[] entries = index.get(variant.getKey());
+            if (entries == null) continue;
+            for (Entry e : entries) {
+                double weight = Math.log1p(e.freq) - variant.getValue();
+                chars.merge(e.ch, weight, Math::max);
+            }
+        }
+        List<Map.Entry<String, Double>> ranked = new ArrayList<>(chars.entrySet());
+        ranked.sort(Comparator.<Map.Entry<String, Double>>comparingDouble(Map.Entry::getValue)
+                .reversed().thenComparing(Map.Entry::getKey));
+        for (int i = 0; i < Math.min(EDIT_CHAR_LIMIT, ranked.size()); i++) {
+            Map.Entry<String, Double> entry = ranked.get(i);
+            for (State state : states) {
+                out.add(advance(state, entry.getKey(), entry.getValue(), memory, last));
+            }
+        }
+        prune(out, BEAM);
         return out;
+    }
+
+    private List<State> decodeShifted(String digits, int pos, int size, PersonalMemory memory) {
+        List<State> beam = initial();
+        for (int i = 0; i < digits.length(); ) {
+            int end = i + (i == pos ? size : CODE_LEN);
+            String code = digits.substring(i, end);
+            if (i == pos) {
+                beam = extendEdits(beam, code, memory, end == digits.length());
+            } else {
+                Entry[] entries = index.get(code);
+                if (entries == null) return Collections.emptyList();
+                List<CharCand> options = new ArrayList<>(entries.length);
+                for (Entry entry : entries) options.add(new CharCand(entry.ch, entry.freq));
+                beam = extend(beam, options, memory, end == digits.length(), false);
+            }
+            if (beam.isEmpty()) break;
+            i = end;
+        }
+        return beam;
     }
 
     private static void prune(List<State> list, int limit) {
         if (list.size() <= 1) return;
-        Collections.sort(list, new Comparator<State>() {
-            @Override
-            public int compare(State a, State b) {
-                int c = Double.compare(b.score, a.score);
-                if (c != 0) return c;
-                return a.text.compareTo(b.text);
-            }
-        });
-        List<State> kept = new ArrayList<>(Math.min(limit, list.size()));
-        Map<String, Boolean> seen = new HashMap<>();
-        for (State s : list) {
-            if (seen.put(s.text, Boolean.TRUE) != null) continue;
-            kept.add(s);
-            if (kept.size() >= limit) break;
+        list.sort(Comparator.comparingDouble(State::score).reversed().thenComparing(st -> st.text));
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        int kept = 0;
+        for (int i = 0; i < list.size() && kept < limit; i++) {
+            State st = list.get(i);
+            if (seen.add(st.text)) list.set(kept++, st);
         }
-        list.clear();
-        list.addAll(kept);
+        list.subList(kept, list.size()).clear();
     }
 }

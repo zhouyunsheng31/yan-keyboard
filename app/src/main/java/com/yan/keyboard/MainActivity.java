@@ -1,6 +1,7 @@
 package com.yan.keyboard;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -20,7 +21,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -42,8 +45,15 @@ public class MainActivity extends Activity {
     private EditText apiKeyInput;
     private CheckBox showKeyCheck;
     private EditText modelInput;
+    private Spinner engineSpinner;
+    private LinearLayout effortRow;
+    private ModelSettings.Engine shownEngine;
+    private String jevDraft;
+    private String openAiDraft;
     private Spinner effortSpinner;
     private CheckBox aiEnabledCheck;
+    private CheckBox contextCheck;
+    private CheckBox memoryCheck;
     private Button testButton;
     private TextView testResult;
 
@@ -151,6 +161,26 @@ public class MainActivity extends Activity {
         root.addView(buildModelCard(cardBg, textPrimary, textSecondary, accent, accentText),
                 cardLp());
 
+        LinearLayout personal = cardText("个人记忆", "仅记住用妍键盘确认上屏的中文词句片段，用于本地排序。不读取历史聊天。",
+                cardBg, textPrimary, textSecondary);
+        memoryCheck = new CheckBox(this);
+        memoryCheck.setText("启用个人记忆");
+        memoryCheck.setTextColor(textPrimary);
+        memoryCheck.setChecked(ModelSettings.isMemoryEnabled(this));
+        personal.addView(memoryCheck);
+        Button clear = makeButton("清除个人记忆", accent, accentText, false);
+        clear.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("清除个人记忆？")
+                .setMessage("将删除本机已学习的中文词句，其他设置不受影响。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清除", (dialog, which) -> {
+                    PersonalMemoryStore.get(this).clear();
+                    Toast.makeText(this, "已清除个人记忆", Toast.LENGTH_SHORT).show();
+                }).show());
+        personal.addView(clear, btnLp());
+        root.addView(personal, cardLp());
+        memoryCheck.setOnCheckedChangeListener((button, checked) -> ModelSettings.setMemoryEnabled(this, checked));
+
         // Try-it field
         TextView tryLabel = sectionLabel("试一试", textPrimary);
         root.addView(tryLabel, sectionLp());
@@ -173,9 +203,9 @@ public class MainActivity extends Activity {
                 "• 五笔 9 键：字母→2-9（2=abc … 9=wxyz），每字 4 位数字码，3 码补 1\n"
                         + "  例：你（wqiy）→ 9749，好（vbg）→ 8241；数字 1 只作补位\n"
                         + "• 屏幕上的字会实时变成本地字频最佳的整句，不满 4 位时显示已输入数字\n"
-                        + "• 点「换读」循环本地候选句；空格上屏当前读法\n"
+                        + "• 点「换读」循环读法（严格优先），漏按或连按时也可换读找回；空格上屏\n"
                         + "• 配置 opencode API Key 并开启 AI 后，停顿约 0.5 秒会请模型按整句语义选字；"
-                        + "失败或超时（30 秒）自动回落本地读法\n"
+                        + "失败或超时自动回落本地读法\n"
                         + "• 回车：有读数时先上屏，再发送/换行；无内容时换行\n"
                         + "• ⌫ 删一位，长按清空当前读数\n"
                         + "• 「中/英」切英文 QWERTY；「123」「符号」切数字符号层",
@@ -187,12 +217,12 @@ public class MainActivity extends Activity {
                         + "• 未申请存储、通讯录、剪贴板等其他权限；无广告、无统计、无第三方 SDK\n"
                         + "• 五笔词库打包在安装包内，离线可用；未配置 Key 或关闭 AI 时完全不联网\n"
                         + "• API Key 只保存在本机 App 私有存储（不参与系统备份），不写入日志、不上传别处\n"
-                        + "• 开启 AI 时仅向 opencode 发送当前输入的键码与候选字列表\n"
-                        + "  （https://opencode.ai/inference/go/openai/v1）",
+                        + "• 开启 AI 会把当前键码和候选发给 opencode；允许前文时，还会发送光标前最多 120 字符的脱敏片段\n"
+                        + "• 前文和个人记忆默认关闭；密码框及标明禁止个性化的输入框不联网、不学习",
                 cardBg, textPrimary, textSecondary), cardLp());
 
         TextView footer = new TextView(this);
-        footer.setText("版本 0.2.0 · 五笔九键 + 可选 AI 整句选字");
+        footer.setText("版本 0.3.0 · 五笔九键 · 可选 AI 与个人记忆");
         footer.setTextColor(textSecondary);
         footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         footer.setGravity(Gravity.CENTER);
@@ -231,6 +261,8 @@ public class MainActivity extends Activity {
         apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         apiKeyInput.setSingleLine(true);
+        apiKeyInput.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        apiKeyInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         apiKeyInput.setPadding(dp(12), dp(10), dp(12), dp(10));
         apiKeyInput.setBackground(rounded(color(R.color.bg), 12, dp(1), textSecondary));
         keyRow.addView(apiKeyInput, new LinearLayout.LayoutParams(
@@ -260,9 +292,17 @@ public class MainActivity extends Activity {
         keyRow.addView(showKeyCheck);
         card.addView(keyRow, fieldLp());
 
+        card.addView(fieldLabel("AI 引擎", textSecondary));
+        engineSpinner = new Spinner(this);
+        ArrayAdapter<String> engines = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,
+                new String[]{"Jev 1.16（默认）", "OpenAI 兼容（DeepSeek）"});
+        engines.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        engineSpinner.setAdapter(engines);
+        card.addView(engineSpinner, fieldLp());
+
         card.addView(fieldLabel("模型", textSecondary));
         modelInput = new EditText(this);
-        modelInput.setHint(ModelClient.DEFAULT_MODEL);
+        modelInput.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         modelInput.setHintTextColor(textSecondary);
         modelInput.setTextColor(textPrimary);
         modelInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -272,7 +312,9 @@ public class MainActivity extends Activity {
         modelInput.setBackground(rounded(color(R.color.bg), 12, dp(1), textSecondary));
         card.addView(modelInput, fieldLp());
 
-        card.addView(fieldLabel("推理强度", textSecondary));
+        effortRow = new LinearLayout(this);
+        effortRow.setOrientation(LinearLayout.VERTICAL);
+        effortRow.addView(fieldLabel("推理强度", textSecondary));
         effortSpinner = new Spinner(this);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 this, android.R.layout.simple_spinner_item,
@@ -280,7 +322,8 @@ public class MainActivity extends Activity {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         effortSpinner.setAdapter(adapter);
         effortSpinner.setBackground(rounded(color(R.color.bg), 12, dp(1), textSecondary));
-        card.addView(effortSpinner, fieldLp());
+        effortRow.addView(effortSpinner, fieldLp());
+        card.addView(effortRow, fieldLp());
 
         aiEnabledCheck = new CheckBox(this);
         aiEnabledCheck.setText("启用 AI 整句选择（无 Key / 离线时自动用本地词频）");
@@ -289,15 +332,11 @@ public class MainActivity extends Activity {
         aiEnabledCheck.setPadding(0, dp(6), 0, dp(4));
         card.addView(aiEnabledCheck);
 
-        card.addView(fieldLabel("Base URL（固定）", textSecondary));
-        TextView baseUrl = new TextView(this);
-        baseUrl.setText(ModelClient.BASE_URL);
-        baseUrl.setTextColor(textSecondary);
-        baseUrl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        baseUrl.setTypeface(Typeface.MONOSPACE);
-        baseUrl.setTextIsSelectable(true);
-        baseUrl.setPadding(0, 0, 0, dp(4));
-        card.addView(baseUrl);
+        contextCheck = new CheckBox(this);
+        contextCheck.setText("允许随 AI 请求发送前文（最多 120 字符，尽量隐藏链接、邮件、字母与数字）");
+        contextCheck.setTextColor(textPrimary);
+        contextCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        card.addView(contextCheck);
 
         Button saveBtn = makeButton("保存设置", accent, accentText, true);
         saveBtn.setOnClickListener(new View.OnClickListener() {
@@ -322,7 +361,7 @@ public class MainActivity extends Activity {
         card.addView(testButton, testLp);
 
         testResult = new TextView(this);
-        testResult.setText("保存到本机；测试会发送 1 次短请求「只回复OK」。");
+        testResult.setText("测试会保存本卡片设置，并向 opencode 发送 1 条固定示例，不含输入框内容。");
         testResult.setTextColor(textSecondary);
         testResult.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         testResult.setLineSpacing(dp(3), 1f);
@@ -331,10 +370,23 @@ public class MainActivity extends Activity {
 
         // Load saved values.
         apiKeyInput.setText(ModelSettings.getApiKey(this));
-        modelInput.setText(ModelSettings.getModel(this));
+        jevDraft = ModelSettings.getModel(this, ModelSettings.Engine.JEV);
+        openAiDraft = ModelSettings.getModel(this, ModelSettings.Engine.OPENAI);
+        shownEngine = ModelSettings.getEngine(this);
+        engineSpinner.setSelection(shownEngine == ModelSettings.Engine.JEV ? 0 : 1);
+        displayEngineFields();
+        engineSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+                syncEngineSelection();
+            }
+
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
         String effort = ModelSettings.getEffort(this);
         effortSpinner.setSelection(EFFORT_NONE.equals(effort) ? 1 : 0);
         aiEnabledCheck.setChecked(ModelSettings.isAiEnabled(this));
+        contextCheck.setChecked(ModelSettings.isContextEnabled(this));
         updateModelStatus();
         return card;
     }
@@ -353,21 +405,39 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
+    private void syncEngineSelection() {
+        ModelSettings.Engine selected = engineSpinner.getSelectedItemPosition() == 1
+                ? ModelSettings.Engine.OPENAI : ModelSettings.Engine.JEV;
+        if (shownEngine != selected) {
+            rememberModelDraft();
+            shownEngine = selected;
+            displayEngineFields();
+        }
+    }
+
+    private void rememberModelDraft() {
+        String draft = modelInput.getText().toString().trim();
+        if (shownEngine == ModelSettings.Engine.JEV) jevDraft = draft;
+        else openAiDraft = draft;
+    }
+
+    private void displayEngineFields() {
+        boolean jev = shownEngine == ModelSettings.Engine.JEV;
+        modelInput.setHint(jev ? JevPrompt.DEFAULT_MODEL : ModelClient.DEFAULT_MODEL);
+        modelInput.setText(jev ? jevDraft : openAiDraft);
+        effortRow.setVisibility(jev ? View.GONE : View.VISIBLE);
+    }
+
     private void saveModelSettings(boolean showToast) {
         if (apiKeyInput == null) return;
+        syncEngineSelection();
+        rememberModelDraft();
         String key = apiKeyInput.getText().toString().trim();
-        String model = modelInput.getText().toString().trim();
-        if (model.isEmpty()) {
-            model = ModelClient.DEFAULT_MODEL;
-            modelInput.setText(model);
-        }
         String effort = String.valueOf(effortSpinner.getSelectedItem());
-        boolean enabled = aiEnabledCheck.isChecked();
-        ModelSettings.save(this, key, model, effort, enabled);
+        ModelSettings.save(this, key, shownEngine, jevDraft, openAiDraft, effort,
+                aiEnabledCheck.isChecked(), contextCheck.isChecked());
         updateModelStatus();
-        if (showToast) {
-            Toast.makeText(this, "已保存到本机", Toast.LENGTH_SHORT).show();
-        }
+        if (showToast) Toast.makeText(this, "已保存到本机", Toast.LENGTH_SHORT).show();
     }
 
     private void updateModelStatus() {
@@ -375,8 +445,11 @@ public class MainActivity extends Activity {
         boolean configured = ModelSettings.isConfigured(this);
         if (configured) {
             String suffix = ModelSettings.isAiEnabled(this) ? "" : " · AI 已关闭";
-            modelStatus.setText("状态：已配置 · " + ModelSettings.getModel(this)
-                    + " · 推理 " + ModelSettings.getEffort(this) + suffix);
+            ModelSettings.Engine selected = ModelSettings.getEngine(this);
+            String engineLabel = selected == ModelSettings.Engine.JEV ? "Jev" : "OpenAI 兼容";
+            String effort = selected == ModelSettings.Engine.JEV ? "" : " · 推理 " + ModelSettings.getEffort(this);
+            modelStatus.setText("状态：已配置 · " + engineLabel + " · "
+                    + ModelSettings.getModel(this, selected) + effort + suffix);
             modelStatus.setTextColor(color(R.color.success));
         } else {
             modelStatus.setText("状态：未配置（本地词频五笔可用）");
@@ -388,7 +461,8 @@ public class MainActivity extends Activity {
         if (testButton == null || testResult == null) return;
         saveModelSettings(false);
         final String key = apiKeyInput.getText().toString().trim();
-        final String model = modelInput.getText().toString().trim();
+        final ModelSettings.Engine selected = ModelSettings.getEngine(this);
+        final String model = ModelSettings.getModel(this, selected);
         if (key.isEmpty()) {
             testResult.setText("请先填写 API Key 再测试连接。");
             testResult.setTextColor(color(R.color.warn));
@@ -399,12 +473,12 @@ public class MainActivity extends Activity {
         testResult.setText("正在连接 opencode，最多等待约 30 秒…");
         testResult.setTextColor(color(R.color.text_secondary));
 
-        final String modelToUse = model.isEmpty() ? ModelClient.DEFAULT_MODEL : model;
         new Thread(new Runnable() {
             @Override
             public void run() {
                 ModelClient client = new ModelClient();
-                final ModelClient.Result result = client.testConnection(key, modelToUse);
+                final ModelClient.Result result = selected == ModelSettings.Engine.JEV
+                        ? client.chooseJev(key, JevPrompt.test(model)) : client.testConnection(key, model);
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {

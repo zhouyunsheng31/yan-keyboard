@@ -12,12 +12,14 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Minimal opencode OpenAI-compatible client. The API key is passed in by the
+ * Minimal opencode Jev and OpenAI-compatible client. The API key is passed in by the
  * caller (read from local SharedPreferences) and is never stored in source.
  */
 public class ModelClient {
     public static final String BASE_URL = "https://opencode.ai/inference/go/openai/v1";
     public static final String CHAT_URL = BASE_URL + "/chat/completions";
+    public static final String JEV_URL = "https://opencode.ai/inference/go/systemone/v1/systemone";
+    public static final String JEV_UA = "pi/0.9.7";
     public static final String DEFAULT_MODEL = "deepseek-v4.1-flash";
     public static final String DEFAULT_EFFORT = "low";
     public static final String EFFORT_LOW = "low";
@@ -81,7 +83,12 @@ public class ModelClient {
     /** Builds the request JSON for a model sentence-selection call. */
     static String buildSelectionBody(String model, String effort,
                                      List<WubiEngine.Block> blocks) {
-        String userPrompt = ModelPrompt.buildUserPrompt(blocks);
+        return buildSelectionBody(model, effort, blocks, "");
+    }
+
+    static String buildSelectionBody(String model, String effort, List<WubiEngine.Block> blocks,
+                                     String context) {
+        String userPrompt = ModelPrompt.buildUserPrompt(blocks, context);
         return buildBody(normalizeModel(model), normalizeEffort(effort),
                 ModelPrompt.SYSTEM_PROMPT, userPrompt, MAX_TOKENS);
     }
@@ -126,15 +133,15 @@ public class ModelClient {
 
     /** Sentence selection call: full 3000-token budget, configured effort. */
     public Result chooseSentence(String apiKey, String model, String effort,
-                                 List<WubiEngine.Block> blocks) {
+                                 List<WubiEngine.Block> blocks, String context) {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             return Result.failure("未配置 API Key", 0, 0, false);
         }
         if (ModelPrompt.completeBlockCount(blocks) == 0) {
             return Result.failure("没有可用的完整键码", 0, 0, false);
         }
-        String body = buildSelectionBody(model, effort, blocks);
-        return post(apiKey.trim(), body);
+        String body = buildSelectionBody(model, effort, blocks, context);
+        return post(apiKey.trim(), body, null);
     }
 
     /** One short request asking the model to reply "OK". */
@@ -142,14 +149,21 @@ public class ModelClient {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             return Result.failure("未配置 API Key", 0, 0, false);
         }
-        return post(apiKey.trim(), buildTestBody(model));
+        return post(apiKey.trim(), buildTestBody(model), null);
     }
 
-    private Result post(String apiKey, String body) {
+    Result chooseJev(String apiKey, JevPrompt.Request request) {
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            return Result.failure("未配置 API Key", 0, 0, false);
+        }
+        return post(apiKey.trim(), request.body, request);
+    }
+
+    private Result post(String apiKey, String body, JevPrompt.Request jev) {
         long start = System.nanoTime();
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(CHAT_URL);
+            URL url = new URL(jev == null ? CHAT_URL : JEV_URL);
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
@@ -157,12 +171,16 @@ public class ModelClient {
             conn.setDoOutput(true);
             conn.setDoInput(true);
             conn.setUseCaches(false);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", USER_AGENT);
+            conn.setRequestProperty("User-Agent", jev == null ? USER_AGENT : JEV_UA);
             conn.setRequestProperty("x-opencode-client", "pi");
             conn.setRequestProperty("x-opencode-session", sessionId);
             active = conn;
+            if (Thread.currentThread().isInterrupted()) {
+                return Result.failure("已取消", 0, 0, true);
+            }
 
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             conn.setFixedLengthStreamingMode(bytes.length);
@@ -172,33 +190,26 @@ public class ModelClient {
             }
 
             int code = conn.getResponseCode();
-            InputStream stream = code >= 200 && code < 300
-                    ? conn.getInputStream() : conn.getErrorStream();
-            String text = readAll(stream);
             long latency = (System.nanoTime() - start) / 1_000_000L;
-
             if (code < 200 || code >= 300) {
-                return Result.failure(errorSummary(code, text), code, latency, false);
+                // Don't surface remote text, which could echo submitted text or credentials.
+                return Result.failure("HTTP " + code, code, latency, false);
             }
-            String content = extractContent(text);
+            String text = readAll(conn.getInputStream());
+            latency = (System.nanoTime() - start) / 1_000_000L;
+            String content = jev == null ? extractContent(text) : jev.resolve(JevPrompt.extractChoice(text));
             if (content == null || content.trim().isEmpty()) {
-                String err = extractErrorMessage(text);
-                if (err == null || err.isEmpty()) {
-                    err = "模型未返回正文（可尝试推理强度 none）";
-                }
+                String err = jev == null ? "模型未返回正文（可尝试推理强度 none）" : "模型未返回有效候选编号";
                 return Result.failure(err, code, latency, false);
             }
             return new Result(true, content.trim(), "", code, latency, false);
         } catch (IOException e) {
             long latency = (System.nanoTime() - start) / 1_000_000L;
-            boolean cancelled = conn != null && active != null && active != conn;
-            String msg = e.getMessage();
-            if (msg == null || msg.isEmpty()) msg = e.getClass().getSimpleName();
-            return Result.failure(cancelled ? "已取消" : msg, 0, latency, cancelled);
-        } catch (Throwable t) {
+            boolean cancelled = Thread.currentThread().isInterrupted();
+            return Result.failure(cancelled ? "已取消" : e.getClass().getSimpleName(), 0, latency, cancelled);
+        } catch (RuntimeException e) {
             long latency = (System.nanoTime() - start) / 1_000_000L;
-            return Result.failure(t.getClass().getSimpleName() + ": " + t.getMessage(),
-                    0, latency, false);
+            return Result.failure(e.getClass().getSimpleName(), 0, latency, false);
         } finally {
             if (conn != null) {
                 if (active == conn) active = null;
@@ -246,27 +257,4 @@ public class ModelClient {
         }
     }
 
-    static String extractErrorMessage(String responseText) {
-        try {
-            Map<String, Object> root = Json.parseObject(responseText);
-            Object err = root.get("error");
-            if (err instanceof Map) {
-                Object m = ((Map<?, ?>) err).get("message");
-                if (m instanceof String) return (String) m;
-            }
-            if (err instanceof String) return (String) err;
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    static String errorSummary(int code, String responseText) {
-        String msg = extractErrorMessage(responseText);
-        if (msg == null || msg.trim().isEmpty()) {
-            msg = responseText == null ? "" : responseText.trim();
-        }
-        msg = msg.replace('\n', ' ').replace('\r', ' ').trim();
-        if (msg.length() > 160) msg = msg.substring(0, 160) + "…";
-        return "HTTP " + code + (msg.isEmpty() ? "" : " · " + msg);
-    }
 }
