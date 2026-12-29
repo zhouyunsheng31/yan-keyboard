@@ -165,7 +165,7 @@ public class KeyboardView extends View {
         if (m == MODE_CN) {
             List<Key> r1 = new ArrayList<>();
             r1.add(k("t:，", "，", null, 1f, false));
-            r1.add(k("t:1", "1", "？。", 1f, false));
+            r1.add(k("d1", "1", "补位", 1f, false));
             r1.add(k("d2", "2", "ABC", 1f, false));
             r1.add(k("d3", "3", "DEF", 1f, false));
             r1.add(k("del", "", null, 1f, true));
@@ -383,9 +383,9 @@ public class KeyboardView extends View {
 
     private float pickMainSize(Key key, String label, float rowH) {
         float base = clamp(rowH * 0.42f, dp(17f), dp(27f));
-        if ("d2".equals(key.id) || "d3".equals(key.id) || "d4".equals(key.id)
-                || "d5".equals(key.id) || "d6".equals(key.id) || "d7".equals(key.id)
-                || "d8".equals(key.id) || "d9".equals(key.id) || "t:1".equals(key.id)) {
+        if ("d1".equals(key.id) || "d2".equals(key.id) || "d3".equals(key.id)
+                || "d4".equals(key.id) || "d5".equals(key.id) || "d6".equals(key.id)
+                || "d7".equals(key.id) || "d8".equals(key.id) || "d9".equals(key.id)) {
             return clamp(rowH * 0.4f, dp(19f), dp(26f));
         }
         if (key.function) {

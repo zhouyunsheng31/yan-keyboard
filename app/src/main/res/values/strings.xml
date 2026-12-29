@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">妍键盘</string>
     <string name="ime_label">妍键盘</string>
-    <string name="subtype_cn">中文九键</string>
+    <string name="subtype_cn">中文五笔九键</string>
 </resources>

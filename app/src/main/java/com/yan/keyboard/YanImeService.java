@@ -22,28 +22,34 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 妍键盘: offline 9-key Chinese IME with continuous best-reading composing
- * (no candidate bar) and a "换读" key to cycle alternative readings.
+ * 妍键盘: offline 9-key Wubi 86 IME with continuous best-reading composing
+ * (no candidate bar) and a "换读" key to cycle local readings. When an
+ * opencode API key is configured and AI is enabled, a debounced background
+ * request asks the model to pick the most natural sentence from the per-block
+ * candidates; failures fall back silently to the local top1.
  */
 public class YanImeService extends InputMethodService implements KeyboardView.Listener {
     private static final String TAG = "YanIme";
-    private static final long DEBOUNCE_MS = 45L;
+    private static final long AI_DEBOUNCE_MS = 500L;
     private static final long DOUBLE_SPACE_MS = 380L;
 
     private FrameLayout rootView;
     private KeyboardView keyboardView;
-    private volatile NineKeyEngine engine;
+    private volatile WubiEngine engine;
     private boolean engineLoading = false;
     private final Object engineLock = new Object();
 
     private final StringBuilder buffer = new StringBuilder();
-    private List<NineKeyEngine.Candidate> candidates = Collections.emptyList();
+    private List<WubiEngine.Candidate> candidates = Collections.emptyList();
     private int cycleIndex = 0;
+    private String aiText = null;
     private String displayText = "";
-    private long decodeSeq = 0;
-    private Runnable pendingDecode;
+    private long inputSeq = 0;
+    private long aiSeq = 0;
+    private Runnable pendingAi;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private ExecutorService decodeExecutor;
+    private ExecutorService aiExecutor;
+    private ModelClient modelClient;
     private boolean destroyed = false;
 
     private int language = KeyboardView.MODE_CN;
@@ -54,19 +60,17 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     @Override
     public void onCreate() {
         super.onCreate();
-        decodeExecutor = Executors.newSingleThreadExecutor();
+        modelClient = new ModelClient();
+        aiExecutor = Executors.newSingleThreadExecutor();
         startEngineLoad();
     }
 
     @Override
     public void onDestroy() {
         destroyed = true;
-        decodeSeq++;
-        if (pendingDecode != null) {
-            mainHandler.removeCallbacks(pendingDecode);
-            pendingDecode = null;
-        }
-        if (decodeExecutor != null) decodeExecutor.shutdownNow();
+        inputSeq++;
+        cancelAi();
+        if (aiExecutor != null) aiExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -78,11 +82,11 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
-                NineKeyEngine e = new NineKeyEngine();
+                WubiEngine e = new WubiEngine();
                 try {
                     loadEngineFromAssets(e);
                 } catch (Throwable t) {
-                    Log.e(TAG, "Failed to load lexicon", t);
+                    Log.e(TAG, "Failed to load wubi lexicon", t);
                 }
                 synchronized (engineLock) {
                     engine = e;
@@ -92,23 +96,24 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
                     @Override
                     public void run() {
                         if (destroyed) return;
-                        if (buffer.length() > 0) scheduleDecode(false);
+                        if (buffer.length() > 0) {
+                            refreshLocal();
+                            scheduleAi();
+                        }
                     }
                 });
             }
-        }, "yan-lexicon-load");
+        }, "yan-wubi-load");
         t.setPriority(Thread.NORM_PRIORITY - 1);
         t.start();
     }
 
     /**
-     * Android's asset packaging may store assets/lexicon.tsv.gz as either
-     * gzip data under its original name or as decompressed assets/lexicon.tsv
-     * (AAPT strips the .gz suffix). Detect by gzip magic bytes and accept all
-     * known names so the keyboard still works however the asset is packaged.
+     * Android's asset packaging may leave files as-is or decompress .gz assets
+     * under a stripped name; detect by gzip magic bytes and accept both names.
      */
-    private void loadEngineFromAssets(NineKeyEngine target) throws IOException {
-        String[] names = {"lexicon.tsv.gz", "lexicon.tsv", "lexicon.bin"};
+    private void loadEngineFromAssets(WubiEngine target) throws IOException {
+        String[] names = {"wubi_lexicon.tsv", "wubi_lexicon.tsv.gz"};
         for (String name : names) {
             InputStream raw = null;
             try {
@@ -129,7 +134,7 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
                 return;
             }
         }
-        throw new IOException("lexicon asset not found");
+        throw new IOException("wubi lexicon asset not found");
     }
 
     @Override
@@ -235,17 +240,7 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     // ------------------------------------------------------------ state / decode
 
     private void resetInputState(boolean clearComposing) {
-        decodeSeq++;
-        if (pendingDecode != null) {
-            mainHandler.removeCallbacks(pendingDecode);
-            pendingDecode = null;
-        }
-        buffer.setLength(0);
-        candidates = Collections.emptyList();
-        cycleIndex = 0;
-        displayText = "";
-        lastSpaceTime = 0;
-        if (keyboardView != null) keyboardView.setAltAvailable(false);
+        clearBufferOnly();
         if (clearComposing) {
             InputConnection ic = getCurrentInputConnection();
             if (ic != null) {
@@ -267,79 +262,131 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         }
     }
 
-    private void scheduleDecode(boolean resetCycle) {
-        if (resetCycle) cycleIndex = 0;
-        if (pendingDecode != null) {
-            mainHandler.removeCallbacks(pendingDecode);
-            pendingDecode = null;
+    private void cancelAi() {
+        aiSeq++;
+        if (pendingAi != null) {
+            mainHandler.removeCallbacks(pendingAi);
+            pendingAi = null;
         }
-        final String digits = buffer.toString();
-        final long seq = ++decodeSeq;
-        if (digits.isEmpty()) {
-            return;
-        }
-        pendingDecode = new Runnable() {
-            @Override
-            public void run() {
-                pendingDecode = null;
-                final ExecutorService ex = decodeExecutor;
-                if (ex == null || destroyed) return;
-                try {
-                    ex.execute(new Runnable() {
-                        @Override
-                        public void run() {
-                            NineKeyEngine e = engine;
-                            final List<NineKeyEngine.Candidate> res =
-                                    e != null ? e.decode(digits) : Collections.<NineKeyEngine.Candidate>emptyList();
-                            mainHandler.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (destroyed || seq != decodeSeq) return;
-                                    if (!digits.equals(buffer.toString())) return;
-                                    onDecoded(digits, res);
-                                }
-                            });
-                        }
-                    });
-                } catch (Throwable ignored) {
-                    // executor shut down
-                }
-            }
-        };
-        mainHandler.postDelayed(pendingDecode, DEBOUNCE_MS);
+        ModelClient mc = modelClient;
+        if (mc != null) mc.cancel();
     }
 
-    private void onDecoded(String digits, List<NineKeyEngine.Candidate> res) {
-        candidates = res;
-        if (candidates.isEmpty()) {
+    private String computeDisplayText() {
+        if (buffer.length() == 0) return "";
+        if (aiText != null) return aiText;
+        if (!candidates.isEmpty()) {
+            int idx = cycleIndex % candidates.size();
+            return candidates.get(idx).text;
+        }
+        return buffer.toString();
+    }
+
+    private void applyDisplay() {
+        displayText = computeDisplayText();
+        applyComposing(displayText);
+        if (keyboardView != null) {
+            keyboardView.setAltAvailable(candidates.size() > 1 || aiText != null);
+        }
+    }
+
+    /** Local Wubi lookup + beam sentence; synchronous and fast (<= 12 blocks). */
+    private void refreshLocal() {
+        WubiEngine e = engine;
+        if (buffer.length() == 0) {
+            candidates = Collections.emptyList();
             cycleIndex = 0;
-            displayText = digits; // no complete reading yet: show the digits as a hint
-            applyComposing(displayText);
-            if (keyboardView != null) keyboardView.setAltAvailable(false);
+            applyDisplay();
             return;
         }
+        if (e == null || !e.isLoaded()) {
+            candidates = Collections.emptyList();
+            cycleIndex = 0;
+            applyDisplay();
+            return;
+        }
+        candidates = e.decode(buffer.toString());
         if (cycleIndex >= candidates.size()) cycleIndex = 0;
-        displayText = candidates.get(cycleIndex).text;
-        applyComposing(displayText);
-        if (keyboardView != null) keyboardView.setAltAvailable(candidates.size() > 1);
+        applyDisplay();
+    }
+
+    private void onBufferChanged(boolean resetCycle) {
+        cancelAi();
+        inputSeq++;
+        if (resetCycle) cycleIndex = 0;
+        aiText = null;
+        refreshLocal();
+        if (buffer.length() > 0) scheduleAi();
+    }
+
+    private void scheduleAi() {
+        if (destroyed) return;
+        if (!ModelSettings.isAiEnabled(this)) return;
+        String key = ModelSettings.getApiKey(this);
+        if (key == null || key.trim().isEmpty()) return;
+        WubiEngine e = engine;
+        if (e == null || !e.isLoaded()) return;
+        final String digits = buffer.toString();
+        if (digits.length() < WubiEngine.CODE_LEN) return;
+        final long seq = inputSeq;
+        final long token = aiSeq;
+        if (pendingAi != null) {
+            mainHandler.removeCallbacks(pendingAi);
+            pendingAi = null;
+        }
+        pendingAi = new Runnable() {
+            @Override
+            public void run() {
+                pendingAi = null;
+                startAiRequest(digits, seq, token);
+            }
+        };
+        mainHandler.postDelayed(pendingAi, AI_DEBOUNCE_MS);
+    }
+
+    private void startAiRequest(final String digits, final long seq, final long token) {
+        if (destroyed || seq != inputSeq || token != aiSeq) return;
+        if (!ModelSettings.isAiEnabled(this)) return;
+        final String key = ModelSettings.getApiKey(this);
+        if (key == null || key.trim().isEmpty()) return;
+        final String model = ModelSettings.getModel(this);
+        final String effort = ModelSettings.getEffort(this);
+        final WubiEngine e = engine;
+        if (e == null || !e.isLoaded()) return;
+        final List<WubiEngine.Block> blocks = e.blocks(digits);
+        if (ModelPrompt.completeBlockCount(blocks) == 0) return;
+        final String localTop1 = candidates.isEmpty() ? digits : candidates.get(0).text;
+        final ModelClient mc = modelClient;
+        final ExecutorService ex = aiExecutor;
+        if (mc == null || ex == null) return;
+        try {
+            ex.execute(new Runnable() {
+                @Override
+                public void run() {
+                    final ModelClient.Result res = mc.chooseSentence(key, model, effort, blocks);
+                    if (res == null || !res.success) return;
+                    final String composed = ModelPrompt.applyToLocalTop1(res.content, blocks, localTop1);
+                    if (composed == null || composed.isEmpty()) return;
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (destroyed || seq != inputSeq || token != aiSeq) return;
+                            if (!digits.equals(buffer.toString())) return;
+                            aiText = composed;
+                            applyDisplay();
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignored) {
+            // executor shut down
+        }
     }
 
     /** Returns the text that should be committed for the current buffer. */
     private String resolveCurrentText() {
         if (buffer.length() == 0) return "";
-        if (!candidates.isEmpty()) {
-            int idx = cycleIndex % candidates.size();
-            return candidates.get(idx).text;
-        }
-        NineKeyEngine e = engine;
-        if (e != null) {
-            List<NineKeyEngine.Candidate> res = e.decode(buffer.toString());
-            if (!res.isEmpty()) {
-                int idx = cycleIndex % res.size();
-                return res.get(idx).text;
-            }
-        }
-        return buffer.toString();
+        return computeDisplayText();
     }
 
     /** Commits the current best reading (if any) and clears the digit buffer. */
@@ -359,25 +406,15 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     }
 
     private void clearBufferOnly() {
-        decodeSeq++;
-        if (pendingDecode != null) {
-            mainHandler.removeCallbacks(pendingDecode);
-            pendingDecode = null;
-        }
+        cancelAi();
+        inputSeq++;
         buffer.setLength(0);
         candidates = Collections.emptyList();
         cycleIndex = 0;
+        aiText = null;
         displayText = "";
         lastSpaceTime = 0;
         if (keyboardView != null) keyboardView.setAltAvailable(false);
-    }
-
-    private void cancelPendingDecode() {
-        decodeSeq++;
-        if (pendingDecode != null) {
-            mainHandler.removeCallbacks(pendingDecode);
-            pendingDecode = null;
-        }
     }
 
     // ------------------------------------------------------------ key handling
@@ -429,19 +466,10 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     private void onDigit(char digit) {
         if (keyboardView == null) return;
         if (keyboardView.getMode() != KeyboardView.MODE_CN) return;
-        if (buffer.length() >= NineKeyEngine.MAX_DIGITS) return;
+        if (digit < '1' || digit > '9') return;
+        if (buffer.length() >= WubiEngine.MAX_DIGITS) return;
         buffer.append(digit);
-        cycleIndex = 0;
-        candidates = Collections.emptyList();
-        keyboardView.setAltAvailable(false);
-        // Show the raw digit immediately on the very first keystroke so the
-        // keyboard feels responsive; later digits keep the previous reading
-        // until the debounced decode replaces it (about 45 ms).
-        if (displayText.isEmpty()) {
-            displayText = buffer.toString();
-            applyComposing(displayText);
-        }
-        scheduleDecode(false);
+        onBufferChanged(true);
     }
 
     private void onTextKey(String text) {
@@ -486,17 +514,11 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
         }
         if (buffer.length() > 0) {
             buffer.deleteCharAt(buffer.length() - 1);
-            cycleIndex = 0;
-            candidates = Collections.emptyList();
-            if (keyboardView != null) keyboardView.setAltAvailable(false);
             if (buffer.length() == 0) {
                 clearBufferOnly();
                 applyComposing("");
             } else {
-                // Show remaining digits until the worker returns the new reading.
-                displayText = buffer.toString();
-                applyComposing(displayText);
-                scheduleDecode(false);
+                onBufferChanged(true);
             }
         } else {
             InputConnection ic = getCurrentInputConnection();
@@ -573,24 +595,26 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
 
     private void onAlt() {
         if (buffer.length() == 0) return;
+        cancelAi();
         if (candidates.isEmpty()) {
-            // Decode synchronously for the exact current buffer before cycling.
-            NineKeyEngine e = engine;
-            if (e == null) return;
-            List<NineKeyEngine.Candidate> res = e.decode(buffer.toString());
-            cancelPendingDecode();
-            if (res.isEmpty()) return;
-            candidates = res;
-            cycleIndex = 0;
-        }
-        if (candidates.size() <= 1) {
-            if (keyboardView != null) keyboardView.setAltAvailable(false);
+            if (aiText != null) {
+                aiText = null;
+                applyDisplay();
+            }
             return;
         }
-        cycleIndex = (cycleIndex + 1) % candidates.size();
-        displayText = candidates.get(cycleIndex).text;
-        applyComposing(displayText);
-        if (keyboardView != null) keyboardView.setAltAvailable(true);
+        if (aiText != null) {
+            // Drop the model reading and move to the next local reading.
+            aiText = null;
+            cycleIndex = candidates.size() > 1 ? 1 : 0;
+        } else {
+            if (candidates.size() <= 1) {
+                if (keyboardView != null) keyboardView.setAltAvailable(false);
+                return;
+            }
+            cycleIndex = (cycleIndex + 1) % candidates.size();
+        }
+        applyDisplay();
     }
 
     private void onToggleLanguage() {
