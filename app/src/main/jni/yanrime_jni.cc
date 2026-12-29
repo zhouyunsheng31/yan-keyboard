@@ -10,6 +10,7 @@
 namespace {
 RimeApi* g_api = nullptr;
 RimeSessionId g_session = 0;
+bool g_initialized = false;
 std::string g_app_name = "rime.yan-t9";
 
 int countCodepoints(const char* text) {
@@ -37,9 +38,13 @@ Java_com_yan_keyboard_RimeEngine_nativeOpen(JNIEnv* env, jclass, jstring sharedD
                                             jstring userDir, jstring prebuiltDir) {
   if (!g_api) g_api = rime_get_api();
   if (!g_api) return 0;
-  if (g_session != 0) {
-    g_api->destroy_session(g_session);
-    g_session = 0;
+  if (g_initialized) {
+    if (g_session != 0) {
+      g_api->destroy_session(g_session);
+      g_session = 0;
+    }
+    g_api->finalize();
+    g_initialized = false;
   }
   std::string shared = jstringToString(env, sharedDir);
   std::string user = jstringToString(env, userDir);
@@ -53,9 +58,12 @@ Java_com_yan_keyboard_RimeEngine_nativeOpen(JNIEnv* env, jclass, jstring sharedD
   if (!prebuilt.empty()) traits.prebuilt_data_dir = prebuilt.c_str();
   g_api->setup(&traits);
   g_api->initialize(&traits);
+  g_initialized = true;
   RimeSessionId session = g_api->create_session();
   if (!session || !g_api->select_schema(session, "yan_t9")) {
     if (session) g_api->destroy_session(session);
+    g_api->finalize();
+    g_initialized = false;
     return 0;
   }
   g_session = session;
@@ -103,4 +111,8 @@ Java_com_yan_keyboard_RimeEngine_nativeClose(JNIEnv*, jclass, jlong session) {
   RimeSessionId sid = static_cast<RimeSessionId>(session);
   if (sid) g_api->destroy_session(sid);
   if (g_session == sid) g_session = 0;
+  if (g_initialized) {
+    g_api->finalize();
+    g_initialized = false;
+  }
 }
