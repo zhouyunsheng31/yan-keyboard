@@ -222,7 +222,7 @@ public class MainActivity extends Activity {
                 cardBg, textPrimary, textSecondary), cardLp());
 
         TextView footer = new TextView(this);
-        footer.setText("版本 0.3.0 · 五笔九键 · 可选 AI 与个人记忆");
+        footer.setText("版本 " + BuildConfig.VERSION_NAME + " · 五笔九键 · 可选 AI 与个人记忆");
         footer.setTextColor(textSecondary);
         footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         footer.setGravity(Gravity.CENTER);
