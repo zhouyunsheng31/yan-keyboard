@@ -57,7 +57,7 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     private ExecutorService aiExecutor;
     private Future<?> aiTask;
     private ModelClient modelClient;
-    private boolean destroyed = false;
+    private volatile boolean destroyed = false;
 
     private int language = KeyboardView.MODE_CN;
     private long lastSpaceTime = 0;
@@ -133,6 +133,10 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
             public void run() {
                 RimeEngine loaded = RimeEngine.open(YanImeService.this);
                 synchronized (rimeLock) {
+                    if (destroyed && loaded != null) {
+                        loaded.close();
+                        loaded = null;
+                    }
                     rime = loaded;
                     rimeLoading = false;
                 }
@@ -390,6 +394,7 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
                     out.add(new WubiEngine.Candidate(sentence + tail, 1000.0 - i));
                 }
             }
+            if (!out.isEmpty() && !manualCandidates) return out;
         }
         WubiEngine e = engine;
         if (e != null && e.isLoaded()) {

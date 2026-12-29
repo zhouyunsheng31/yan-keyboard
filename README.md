@@ -1,9 +1,15 @@
 # 妍键盘（yan-keyboard）v0.3
 
-Android 离线九键五笔输入法，**「只敲键不选词」**：没有候选栏，每按一个数字键，输入框里正在输入的文字会自动更新为当前最佳的整句读法；不想要当前读法时点右侧 **换读（↻）** 键循环本地候选句。可选配置 **opencode 模型**，停顿约 0.5 秒后由模型按整句语义选字。
+Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram）+ 白霜词库** 离线整句候选，**「只敲键不选词」**：没有候选栏，每按一个数字键，输入框里正在输入的文字会自动更新为当前最佳的整句读法；不想要当前读法时点右侧 **换读（↻）** 键循环本地候选句。可选配置 **opencode 模型**，停顿约 0.5 秒后由模型按整句语义选字。
 
 ## 功能（v0.3 新增）
 
+- **Rime 本地词库（arm64-v8a，离线整句）**：
+  - 用 GitHub Actions + Android NDK 编译 librime 1.19.0（commit `49c36d6d…`）+ octagram（commit `57d18b9f…`）为 `libyanrime.so`，JNI 只暴露打开会话、4 位数字块整句候选、关闭三个接口。
+  - 用同一版本 librime 在 Linux 上预编译「白霜/雾凇来源词表」的 `yan_t9` schema（6,763 字 + 约 59.9 万词，`max_sentences: 5`，不捆绑语法模型），把 `build/yan_t9.{prism,table,reverse}.bin` 等约 21 MiB 资产打进 APK；首次启动后台解包到应用私有目录。
+  - 4 位完整数字块送入 Rime，取前 5 个整句候选：**离线自动显示 top1**，top5 供 **Jev 选句** 和 **换读** 使用；不足 4 位的 pending 尾数字照常接在候选后面。
+  - 任意一步失败（非 arm64 设备、`libyanrime.so` 加载失败、资产缺失、会话打不开或无候选）静默回退到原有纯 Java 五笔引擎；按换读仍可在 Rime top5 后看到 Java 纠错候选。
+  - 许可：librime / octagram 为 BSD-3-Clause；白霜、雾凇词表数据为 **GPL-3.0**，来源与许可见 `app/src/main/assets/rime/NOTICE.txt` 和下方「许可」；未捆绑八股文/万象语法模型。
 - **Jev 1.16 SystemOne 引擎（默认 AI 引擎）**：
   - 设置页「AI 引擎」可选 **Jev 1.16（默认）** 或 **OpenAI 兼容（DeepSeek）**，可分别保存模型名；旧版保存过的 opencode API Key 继续沿用。
   - Jev 走 `POST https://opencode.ai/inference/go/systemone/v1/systemone`，请求头 `User-Agent: pi/0.9.7`、`Authorization: Bearer <key>`、`Content-Type: application/json`；请求体 `{model: "jev-1.16", state, questions: {best: {type: "choice", instructions, criteria: {"C1": 候选句, ...}}}}`，取 `answers.best.choice`。
@@ -61,19 +67,23 @@ Android 离线九键五笔输入法，**「只敲键不选词」**：没有候�
 
 - Debug 签名（个人自用）；正式分发需自行配置签名。
 - 离线词库覆盖 GB2312 常用 6763 汉字（含测试常用字），每字 4 位码，频率用 jieba 单字频（缺失为 0）。字母→数字折叠后同码字较多，本地按单字频选 top1，不整句理解；非常用字靠换读或 AI 模型。
-- 未内置多字词/语言模型；离线长句为逐字 beam 组合；本地个人记忆只做候选加权，不会自动补出词库外汉字；手误纠正只处理单处相邻键替换/漏按/重复，不含连续两错、邻键多按、漏分段等（需按换读手动扩展）。
+- Java 回退引擎未内置多字词/语言模型（离线长句为逐字 beam 组合）；Rime 路线内置词级候选但未配语法模型；本地个人记忆只做 Java 候选加权，不会自动补出词库外汉字；手误纠正只处理单处相邻键替换/漏按/重复，不含连续两错、邻键多按、漏分段等（需按换读手动扩展，且 Rime 模式下纠错排在 top5 之后）。
 - AI 整句需要用户自己填 opencode API Key，会产生少量额度/费用；Jev 一次约 0.6 秒，OpenAI 兼容略有延迟（实测本机 1–4 秒），期间显示本地 top1；不流式；前文只取开始输入时的光标前文本（每轮至多 120 字符），不读取聊天历史。
 - 仅内置中文五笔九键 + 英文 QWERTY + 数字/符号；不含手写、语音、表情、剪贴板面板。
 - 输入法子类型仅 `zh_CN` 五笔九键。
-- 未集成 Rime 词库（v0.3 阶段 B 视 NDK/Actions 可行性评估）。
+- Rime 原生库仅打包 `arm64-v8a`（其余 ABI 自动回退 Java 引擎）；Rime top5 的离线准确率来自同版本 Linux 基准（45 句 top1 41/45、top5 45/45），未在真机做冷启动/峰值内存/耗电实测；首次启动需后台解包约 21 MiB 资产。
 
 ## 构建（GitHub Actions）
 
-推送到 `main` 或手动触发 `.github/workflows/android.yml`：
+推送到 `main` 或手动触发 `.github/workflows/android.yml`，包含 3 个 job：
+
+1. `rime-native`（ubuntu-latest）：clone 固定版本 librime 1.19.0 + submodules + octagram，下载 Boost 1.83 头文件，用 NDK 编译 `arm64-v8a` 的 `libyanrime.so`。
+2. `rime-data`（ubuntu-22.04）：编译同版本 Linux librime，下载并校验白霜来源四个词表，生成 `yan_t9` schema 并部署编译成 prebuilt 数据；冒烟测试不 deploy 直接加载。
+3. `build`（ubuntu-latest）：下载上述两个 artifact 注入 `app/src/main/assets/rime/` 与 `app/src/main/jniLibs/arm64-v8a/`，再跑 `gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace`。
 
 - JDK 17（temurin）+ Gradle 8.9 + AGP 8.7.3，`compileSdk 35`，`minSdk 26`，`targetSdk 35`，`versionName 0.3.0` / `versionCode 3`。
-- 运行 `gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace`。
-- 产物：`yan-keyboard-v0.3.apk`，作为 artifact `yan-keyboard-apk-v0.3` 上传。
+- 产物：`yan-keyboard-v0.3.apk`（约 15 MB），作为 artifact `yan-keyboard-apk-v0.3` 上传。
+- 仓库不提交 21 MiB 词表二进制与 `.so`；本地直接 `gradle assembleDebug` 得到的是不含 Rime 的纯 Java 回退版，可正常使用但与 CI 产物不同。
 
 本地构建（需 Android SDK 35 + JDK 17）：
 
@@ -92,6 +102,16 @@ python3 tools/build_wubi_lexicon.py \
   --out app/src/main/assets/wubi_lexicon.tsv
 ```
 
+## 许可（Rime 阶段 B）
+
+- **librime 1.19.0**：BSD-3-Clause。
+- **librime-octagram**（commit `57d18b9f58e5284bd891d559f6bdd16cf60341e9`）：BSD-3-Clause。
+- **白霜（rime-frost）/ 雾凇（rime-ice）**：**GPL-3.0**；本 APK 内置由 `rime-wubi-sentence` 固定 commit `584a9d9a…` 的 `8105 / 41448 / base / ext` 四个词表转写、合并并编译出的 9 键五笔词表数据（`app/src/main/assets/rime/build/` 或 CI 注入）。数据分发遵循 GPL-3.0，保留来源与同样许可；构建脚本在 `tools/rime/`，可据此重建。
+- **rime-wubi**（五笔字码来源之一）：LGPL-3.0。
+- 词表并非由妍键盘原创：`rime-wubi-sentence` 顶层 MIT 不代表其归并的数据也是纯 MIT；上游词表头列明白霜/雾凇/八股文/腾讯等来源，按 GPL-3.0 义务分发。
+- 完整说明见 `app/src/main/assets/rime/NOTICE.txt`；GPL-3.0 文本：<https://www.gnu.org/licenses/gpl-3.0.txt>。
+- 未捆绑八股文语法模型（LGPL-3.0）或万象 LTS 模型（CC BY 4.0，约 366 MiB）。
+
 ## 目录
 
 ```
@@ -100,6 +120,7 @@ app/src/main/java/com/yan/keyboard/
   YanImeService.java       InputMethodService：buffer、本地五笔整句、换读、手误候选、AI 防抖请求、前文、个人记忆、上屏
   WubiEngine.java          五笔 4 位码索引 + 每块候选 + beam 本地整句 + 严格/纠错通道
   SlipModel.java           九键单处手误反推（邻键替换/漏按/重复）
+  RimeEngine.java          Rime JNI 封装 + 资产解包（不可用/失败回退 Java）
   PersonalMemory.java      本地个人记忆内容（学习片段、加权、JSON 编解码）
   PersonalMemoryStore.java 个人记忆 SharedPreferences 存储
   EditorContext.java       前文读取后的脱敏与 prompt 片段
@@ -109,4 +130,6 @@ app/src/main/java/com/yan/keyboard/
   ModelClient.java         opencode Jev + OpenAI 兼容 HTTP 客户端（Key 由调用方传入）
   Json.java                无依赖 JSON 读写工具
   ModelSettings.java       本机模型设置（SharedPreferences）
+app/src/main/jni/          libyanrime.so 的 CMake + JNI 薄封装 + Find 模块
+tools/rime/                固定来源词表下载、yan_t9 schema 生成、rime_tool（deploy/query）
 ```
