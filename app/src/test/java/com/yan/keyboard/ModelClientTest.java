@@ -181,7 +181,6 @@ public class ModelClientTest {
         List<WubiEngine.Candidate> withTail = e.decode("974982419");
         JevPrompt.Request tail = JevPrompt.selection(null, "", e.blocks("974982419"), withTail);
         assertFalse(tail.options.isEmpty());
-        assertEquals("9", tail.tail);
         assertEquals("你好9", tail.resolve("C1"));
         assertFalse(tail.body.contains("你好9\""));
 
@@ -209,9 +208,11 @@ public class ModelClientTest {
         }
         assertTrue(sawCorrected);
         JevPrompt.Request req = JevPrompt.selection(null, "", e.blocks("9748"), candidates);
-        // Strict options are preferred when present; corrections stay a separate pool.
-        assertEquals(1, req.options.size());
+        // Both channels share one choice question and use distinct labels.
+        assertEquals(2, req.options.size());
         assertEquals("尼", req.options.get("C1"));
+        assertEquals("你", req.options.get("E1"));
+        assertEquals("你", req.resolve("E1"));
     }
 
     @Test

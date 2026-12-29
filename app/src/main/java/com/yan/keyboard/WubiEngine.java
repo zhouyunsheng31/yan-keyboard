@@ -76,14 +76,22 @@ public class WubiEngine {
         public final String text;
         public final double score;
         public final boolean corrected;
+        final double baseScore;
+        final double memoryBonus;
 
         public Candidate(String text, double score) {
             this(text, score, false);
         }
 
-        Candidate(String text, double score, boolean corrected) {
+        Candidate(String text, double baseScore, boolean corrected) {
+            this(text, baseScore, 0, corrected);
+        }
+
+        Candidate(String text, double baseScore, double memoryBonus, boolean corrected) {
             this.text = text;
-            this.score = score;
+            this.baseScore = baseScore;
+            this.memoryBonus = memoryBonus;
+            this.score = baseScore + memoryBonus;
             this.corrected = corrected;
         }
 
@@ -301,8 +309,17 @@ public class WubiEngine {
 
     /** One edit at most. Manual expansion never removes a strict candidate. */
     List<Candidate> decode(String rawDigits, PersonalMemory memory, boolean manual) {
-        if (!loaded) return Collections.emptyList();
-        List<Block> blocks = blocks(rawDigits);
+        return decodeBlocks(rawDigits, blocks(rawDigits), memory, manual, false);
+    }
+
+    /** The merged pool always needs the one-edit lane, even for ambiguous strict codes. */
+    List<Candidate> decodeWithCorrections(String digits, List<Block> blocks,
+                                          PersonalMemory memory, boolean manual) {
+        return decodeBlocks(digits, blocks, memory, manual, true);
+    }
+
+    private List<Candidate> decodeBlocks(String rawDigits, List<Block> blocks, PersonalMemory memory,
+                                         boolean manual, boolean alwaysCorrect) {
         if (blocks.isEmpty()) return Collections.emptyList();
         Block last = blocks.get(blocks.size() - 1);
         int count = blocks.size() - (last.complete ? 0 : 1);
@@ -318,7 +335,7 @@ public class WubiEngine {
         Map<String, Candidate> out = new LinkedHashMap<>();
         if (misses == 0) append(out, strict, tail, false, MAX_CANDIDATES);
 
-        if ((manual || out.size() < FEW_STRICT) && count > 0 && misses <= 1) {
+        if ((alwaysCorrect || manual || out.size() < FEW_STRICT) && count > 0 && misses <= 1) {
             List<State> unchanged = initial();
             List<State> changed = Collections.emptyList();
             for (int i = 0; i < count; i++) {
@@ -356,7 +373,7 @@ public class WubiEngine {
         for (State st : states) {
             if (out.size() >= limit) break;
             String value = st.text + tail;
-            if (!out.containsKey(value)) out.put(value, new Candidate(value, st.score(), corrected));
+            out.putIfAbsent(value, new Candidate(value, st.base, st.bonus, corrected));
         }
     }
 

@@ -15,7 +15,6 @@ import android.widget.FrameLayout;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -381,36 +380,14 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
 
     private List<WubiEngine.Candidate> computeCandidates() {
         String digits = buffer.toString();
-        List<WubiEngine.Candidate> out = new ArrayList<>();
+        List<String> rimeMenu = Collections.emptyList();
         RimeEngine r = rime;
         if (r != null && digits.length() >= WubiEngine.CODE_LEN) {
-            int blocks = Math.min(digits.length() / WubiEngine.CODE_LEN, WubiEngine.MAX_BLOCKS);
+            int blocks = digits.length() / WubiEngine.CODE_LEN;
             String complete = digits.substring(0, blocks * WubiEngine.CODE_LEN);
-            String tail = digits.substring(blocks * WubiEngine.CODE_LEN);
-            List<String> texts = r.candidates(complete, blocks, 5);
-            for (int i = 0; i < texts.size(); i++) {
-                String sentence = texts.get(i);
-                if (PersonalMemory.isHanText(sentence)) {
-                    out.add(new WubiEngine.Candidate(sentence + tail, 1000.0 - i));
-                }
-            }
-            if (!out.isEmpty() && !manualCandidates) return out;
+            rimeMenu = r.candidates(complete, blocks, CandidatePool.RIME_LIMIT);
         }
-        WubiEngine e = engine;
-        if (e != null && e.isLoaded()) {
-            List<WubiEngine.Candidate> local = e.decode(digits, activeMemory(), manualCandidates);
-            for (WubiEngine.Candidate cand : local) {
-                boolean duplicate = false;
-                for (WubiEngine.Candidate existing : out) {
-                    if (existing.text.equals(cand.text)) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate) out.add(cand);
-            }
-        }
-        return out;
+        return CandidatePool.build(digits, rimeMenu, engine, activeMemory(), manualCandidates);
     }
 
     private void refreshLocal() {

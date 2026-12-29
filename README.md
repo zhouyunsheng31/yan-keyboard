@@ -1,26 +1,32 @@
-# 妍键盘（yan-keyboard）v0.3
+# 妍键盘（yan-keyboard）v0.4
 
 Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram）+ 白霜词库** 离线整句候选，**「只敲键不选词」**：没有候选栏，每按一个数字键，输入框里正在输入的文字会自动更新为当前最佳的整句读法；不想要当前读法时点右侧 **换读（↻）** 键循环本地候选句。可选配置 **opencode 模型**，停顿约 0.5 秒后由模型按整句语义选字。
 
-## 功能（v0.3 新增）
+## 更新记录：v0.4.0
+
+- 修复 Rime 有候选时跳过 Java 解码的问题。正常输入、换读、删键都合并 Rime 前五与 Java 五笔候选；去重后严格码在前，单处手误候选另列，不占严格候选的名额。
+- 启用个人记忆时，已确认的词句可在严格通道内提权；无记忆命中时保留 Rime 原顺序。输入框先显示本地首选，换读循环合并结果。
+- Jev 仍在停顿后异步重排，单个选择题同时提供严格码（`C`）和手误纠错（`E`）候选，不再只选其中一路；OpenAI 兼容引擎继续按逐块严格字码验证回复。
+
+## 功能（v0.3 引入，v0.4 保留）
 
 - **Rime 本地词库（arm64-v8a，离线整句）**：
   - 用 GitHub Actions + Android NDK 编译 librime 1.19.0（commit `49c36d6d…`）+ octagram（commit `57d18b9f…`）为 `libyanrime.so`，JNI 只暴露打开会话、4 位数字块整句候选、关闭三个接口。
   - 用同一版本 librime 在 Linux 上预编译「白霜/雾凇来源词表」的 `yan_t9` schema（6,763 字 + 约 59.9 万词，`max_sentences: 5`，不捆绑语法模型），把 `build/yan_t9.{prism,table,reverse}.bin` 等约 21 MiB 资产打进 APK；首次启动后台解包到应用私有目录。
-  - 4 位完整数字块送入 Rime，取前 5 个整句候选：**离线自动显示 top1**，top5 供 **Jev 选句** 和 **换读** 使用；不足 4 位的 pending 尾数字照常接在候选后面。
-  - 任意一步失败（非 arm64 设备、`libyanrime.so` 加载失败、资产缺失、会话打不开或无候选）静默回退到原有纯 Java 五笔引擎；按换读仍可在 Rime top5 后看到 Java 纠错候选。
+  - 4 位完整数字块送入 Rime，取前 5 个整句候选：与 Java 五笔合并后，**离线自动显示首选**，共用候选池供 **Jev 选句** 和 **换读** 使用；不足 4 位的 pending 尾数字照常接在候选后面。
+  - 任意一步失败（非 arm64 设备、`libyanrime.so` 加载失败、资产缺失、会话打不开或无候选）静默回退到原有纯 Java 五笔引擎。
   - 许可：librime / octagram 为 BSD-3-Clause；白霜、雾凇词表数据为 **GPL-3.0**，来源与许可见 `app/src/main/assets/rime/NOTICE.txt` 和下方「许可」；未捆绑八股文/万象语法模型。
 - **Jev 1.16 SystemOne 引擎（默认 AI 引擎）**：
   - 设置页「AI 引擎」可选 **Jev 1.16（默认）** 或 **OpenAI 兼容（DeepSeek）**，可分别保存模型名；旧版保存过的 opencode API Key 继续沿用。
   - Jev 走 `POST https://opencode.ai/inference/go/systemone/v1/systemone`，请求头 `User-Agent: pi/0.9.7`、`Authorization: Bearer <key>`、`Content-Type: application/json`；请求体 `{model: "jev-1.16", state, questions: {best: {type: "choice", instructions, criteria: {"C1": 候选句, ...}}}}`，取 `answers.best.choice`。
-  - 只把本地完整整句候选编号交给模型选择，模型不能编造候选以外的句子；候选按严格通道优先，Pending 尾数字保留。
+  - 只把本地完整整句候选编号交给模型选择，模型不能编造候选以外的句子；候选按严格通道、纠错通道依次列出；选中后保留尚未被解码的尾数字。
   - 测试连接按钮：Jev 发 1 条固定选择请求，OpenAI 兼容发「只回复OK」，显示延迟与成功/失败，不发送输入框内容。
 - **前文上下文（默认关闭）**：
   - 每次开始新一轮输入时，通过 `InputConnection.getTextBeforeCursor` 取光标前最多 120 字符；仅保留汉字与标点/空格参考，URL、邮箱、字母数字串替换为 `◆`（NFKC 归一化，非匿名保证）。
   - 仅当设置页勾选「允许随 AI 请求发送前文」且 AI 已配置时随请求发送；关闭则完全不读取前文。
 - **九键手误纠正（本地 换读）**：
   - 单处手误模型：相邻键替换（九宫格横竖相邻，含 1 键未映射字母）、漏按一位（3 位补成 4 位）、同键重复（5 位去相邻重复）。
-  - 严格候选通道始终在前，纠错候选单独追加、不挤掉严格结果；自动输入时严格候选充足则不混入纠错，按「换读」或候选过少/有未知码时才扩展纠错与跨块重分段。
+  - 严格候选通道始终在前，纠错候选单独追加、不挤掉严格结果；正常输入也可纠正完整码块的一处邻键误按；跨块重分段（漏按或同键重复）只在「换读」或删键时扩展。
 - **本地个人记忆（默认关闭）**：
   - 仅学习用妍键盘确认上屏（2–15 个汉字）的词句及 2–6 字片段，保存在本机私有 SharedPreferences；不读取历史聊天或剪贴板。
   - 命中记忆的词句/后缀片段在本地 beam 排序中加权（最长后缀计一次，上限 14），帮助常用人名、项目名和口癖排在前面。
@@ -46,7 +52,7 @@ Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram�
 
 ## 启用步骤
 
-1. 安装 `yan-keyboard-v0.3.apk`（需要允许「安装未知来源应用」；debug 签名，个人自用）。
+1. 安装 `yan-keyboard-v0.4.apk`（需要允许「安装未知来源应用」；debug 签名，个人自用）。
 2. 打开「妍键盘」App，点「① 启用妍键盘」，在系统设置里打开「妍键盘」开关。
 3. 回到 App 点「② 选择输入法」，选择「妍键盘」（或在任意输入框弹出键盘后用系统键盘切换按钮切换）。
 4. 可选：在「模型配置（opencode）」填入自己的 opencode API Key；选择 AI 引擎（默认 Jev 1.16）点「保存设置」，可点「测试连接」确认。不填 Key 或关闭 AI 时纯本地五笔可用。
@@ -67,7 +73,7 @@ Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram�
 
 - Debug 签名（个人自用）；正式分发需自行配置签名。
 - 离线词库覆盖 GB2312 常用 6763 汉字（含测试常用字），每字 4 位码，频率用 jieba 单字频（缺失为 0）。字母→数字折叠后同码字较多，本地按单字频选 top1，不整句理解；非常用字靠换读或 AI 模型。
-- Java 回退引擎未内置多字词/语言模型（离线长句为逐字 beam 组合）；Rime 路线内置词级候选但未配语法模型；本地个人记忆只做 Java 候选加权，不会自动补出词库外汉字；手误纠正只处理单处相邻键替换/漏按/重复，不含连续两错、邻键多按、漏分段等（需按换读手动扩展，且 Rime 模式下纠错排在 top5 之后）。
+- Java 回退引擎未内置多字词/语言模型（离线长句为逐字 beam 组合）；Rime 路线内置词级候选但未配语法模型；本地个人记忆只做 Java 候选加权，不会自动补出词库外汉字；手误纠正只处理单处相邻键替换/漏按/重复，不含连续两错、邻键额外多按等；纠错候选排在所有严格候选之后。
 - AI 整句需要用户自己填 opencode API Key，会产生少量额度/费用；Jev 一次约 0.6 秒，OpenAI 兼容略有延迟（实测本机 1–4 秒），期间显示本地 top1；不流式；前文只取开始输入时的光标前文本（每轮至多 120 字符），不读取聊天历史。
 - 仅内置中文五笔九键 + 英文 QWERTY + 数字/符号；不含手写、语音、表情、剪贴板面板。
 - 输入法子类型仅 `zh_CN` 五笔九键。
@@ -81,8 +87,8 @@ Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram�
 2. `rime-data`（ubuntu-22.04）：编译同版本 Linux librime，下载并校验白霜来源四个词表，生成 `yan_t9` schema 并部署编译成 prebuilt 数据；冒烟测试不 deploy 直接加载。
 3. `build`（ubuntu-latest）：下载上述两个 artifact 注入 `app/src/main/assets/rime/` 与 `app/src/main/jniLibs/arm64-v8a/`，再跑 `gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace`。
 
-- JDK 17（temurin）+ Gradle 8.9 + AGP 8.7.3，`compileSdk 35`，`minSdk 26`，`targetSdk 35`，`versionName 0.3.0` / `versionCode 3`。
-- 产物：`yan-keyboard-v0.3.apk`（约 15 MB），作为 artifact `yan-keyboard-apk-v0.3` 上传。
+- JDK 17（temurin）+ Gradle 8.9 + AGP 8.7.3，`compileSdk 35`，`minSdk 26`，`targetSdk 35`，`versionName 0.4.0` / `versionCode 4`。
+- 产物：`yan-keyboard-v0.4.apk`（约 15 MB），作为 artifact `yan-keyboard-apk-v0.4` 上传。
 - 仓库不提交 21 MiB 词表二进制与 `.so`；本地直接 `gradle assembleDebug` 得到的是不含 Rime 的纯 Java 回退版，可正常使用但与 CI 产物不同。
 
 本地构建（需 Android SDK 35 + JDK 17）：
@@ -92,7 +98,7 @@ gradle testDebugUnitTest assembleDebug
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-纯 Java 单测可在无 Android SDK 环境用 javac+JUnit 跑核心类（Json/ModelPrompt/EditorContext/JevPrompt/PersonalMemory/SlipModel/WubiEngine/ModelClient）。
+纯 Java 单测可在无 Android SDK 环境用 javac+JUnit 跑核心类（CandidatePool/Json/ModelPrompt/EditorContext/JevPrompt/PersonalMemory/SlipModel/WubiEngine/ModelClient）。
 
 重新生成五笔词库（需要 `/tmp/wubi86.yaml` 或脚本自动下载，jieba 可选）：
 
@@ -118,6 +124,7 @@ python3 tools/build_wubi_lexicon.py \
 app/src/main/java/com/yan/keyboard/
   KeyboardView.java        自绘键盘（中文五笔九键/英文 QWERTY/数字/符号，深浅色）
   YanImeService.java       InputMethodService：buffer、本地五笔整句、换读、手误候选、AI 防抖请求、前文、个人记忆、上屏
+  CandidatePool.java       Rime / Java 严格池与纠错池合并、去重及记忆加权
   WubiEngine.java          五笔 4 位码索引 + 每块候选 + beam 本地整句 + 严格/纠错通道
   SlipModel.java           九键单处手误反推（邻键替换/漏按/重复）
   RimeEngine.java          Rime JNI 封装 + 资产解包（不可用/失败回退 Java）

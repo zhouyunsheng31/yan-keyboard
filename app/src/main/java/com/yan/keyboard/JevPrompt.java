@@ -18,11 +18,11 @@ final class JevPrompt {
     static final class Request {
         final Map<String, String> options;
         final String body;
-        final String tail;
+        private final Map<String, String> readings;
 
-        Request(String model, String state, Map<String, String> options, String tail) {
+        Request(String model, String state, Map<String, String> options, Map<String, String> readings) {
             this.options = options;
-            this.tail = tail;
+            this.readings = readings;
             StringBuilder choices = new StringBuilder("{");
             for (Map.Entry<String, String> option : options.entrySet()) {
                 if (choices.length() > 1) choices.append(',');
@@ -34,8 +34,7 @@ final class JevPrompt {
         }
 
         String resolve(String choice) {
-            String selected = options.get(choice);
-            return selected == null ? null : selected + tail;
+            return readings.get(choice);
         }
     }
 
@@ -48,25 +47,49 @@ final class JevPrompt {
         StringBuilder digits = new StringBuilder();
         for (WubiEngine.Block b : blocks) if (b.complete) digits.append(' ').append(b.digits);
         for (WubiEngine.Candidate candidate : candidates) {
-            // Exclude placeholders, incomplete forms and manual re-segmentation.
-            if (candidate.text.length() != n + tail.length() || !candidate.text.endsWith(tail)) continue;
-            String sentence = candidate.text.substring(0, n);
-            if (!PersonalMemory.isHanText(sentence)) continue;
-            Map<String, String> map = candidate.corrected ? corrected : strict;
-            if (map.size() < WubiEngine.MAX_CANDIDATES && !map.containsValue(sentence)) {
-                map.put("C" + (map.size() + 1), sentence);
+            String text = candidate.text;
+            String sentence;
+            if (text.length() == n + tail.length() && text.endsWith(tail)) {
+                sentence = text.substring(0, n);
+            } else if (candidate.corrected && ((tail.length() == 1 && text.length() == n)
+                    || (tail.length() == 3 && text.length() == n + 1))) {
+                // Manual/editing re-segmentation consumes what normally looks like a pending tail.
+                sentence = text;
+            } else {
+                continue;
             }
+            if (!PersonalMemory.isHanText(sentence)) continue; // No placeholders or pending-only options.
+            (candidate.corrected ? corrected : strict).putIfAbsent(text, sentence);
+        }
+        Map<String, String> options = new LinkedHashMap<>();
+        Map<String, String> readings = new LinkedHashMap<>();
+        StringBuilder shifted = new StringBuilder();
+        int idx = 0;
+        for (Map.Entry<String, String> entry : strict.entrySet()) {
+            String id = "C" + ++idx;
+            options.put(id, entry.getValue());
+            readings.put(id, entry.getKey());
+        }
+        idx = 0;
+        for (Map.Entry<String, String> entry : corrected.entrySet()) {
+            if (strict.containsKey(entry.getKey())) continue;
+            String id = "E" + ++idx;
+            options.put(id, entry.getValue());
+            readings.put(id, entry.getKey());
+            if (!entry.getKey().equals(entry.getValue() + tail)) shifted.append(' ').append(id);
         }
         String state = "九键五笔输入法：根据完整候选选出最自然的中文。\n" + EditorContext.prefix(context)
-                + "当前输入（每四位对应一字）：" + digits;
-        return new Request(model, state, strict.isEmpty() ? corrected : strict, tail);
+                + "当前输入（每四位对应一字）：" + digits
+                + "\nC 开头是严格码候选，E 开头是单处手误纠错候选；两类均可选择。";
+        if (shifted.length() > 0) state += "\n已重新分段并用完尾键的纠错候选：" + shifted;
+        return new Request(model, state, options, readings);
     }
 
     static Request test(String model) {
         Map<String, String> options = new LinkedHashMap<>();
         options.put("C1", "你好");
         options.put("C2", "你号");
-        return new Request(model, "连接测试：请选择最自然的问候语。", options, "");
+        return new Request(model, "连接测试：请选择最自然的问候语。", options, options);
     }
 
     static String extractChoice(String json) {
