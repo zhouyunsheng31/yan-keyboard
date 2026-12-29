@@ -1,6 +1,12 @@
-# 妍键盘（yan-keyboard）v0.4
+# 妍键盘（yan-keyboard）v0.5
 
 Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram）+ 白霜词库** 离线整句候选，**「只敲键不选词」**：没有候选栏，每按一个数字键，输入框里正在输入的文字会自动更新为当前最佳的整句读法；不想要当前读法时点右侧 **换读（↻）** 键循环本地候选句。可选配置 **opencode 模型**，停顿约 0.5 秒后由模型按整句语义选字。
+
+## 更新记录：v0.5.0
+
+- **九键界面重绘**：参考微信输入法 4.0.2 九键的实测尺寸与配色（对照 `wetype-analysis/docs/ux-reference.md`「键盘几何」及 `evidence/keyboard-layouts/S1ChineseT9Keyboard.json`，均为项目工作区内的调研，不随本应用分发）。以 1080 × 628 为比例基准：4 行，行高 140／末行 139，行间距 8，标点列跨三行、两侧各宽 181，中间数字键宽 210；底行「符号｜123｜空格｜中/英｜回车」宽度依次是 181／140／350／140／181。圆角 16、底阴影 3，白色字键与浅灰键盘底，深浅色跟随系统。短屏自动限制键盘高度，给输入框留空间。
+- 键帽、图形、按压效果均原生自绘，未使用微信输入法的图片、资源或代码。仍然没有候选栏；保留换读、标点、删除、空格和中英／数字／符号层，不改解码策略。
+- **内置教程**：首页「入门教程」有两个独立入口。「五笔教程」包含 86 版 25 键字根速查、拆字与识别码；「9 键五笔教程」包含字母映射、连打整句、手误容错及离线和 AI 隐私说明。不必启用键盘即可阅读；两页均打包在 APK 中，无脚本和网络请求。
 
 ## 更新记录：v0.4.0
 
@@ -46,18 +52,18 @@ Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram�
   - 每次 buffer 变化后 debounce 500 ms（后台线程，取消旧请求），把当前完整块的键码与候选发给模型；失败、超时或回复无效时静默回落本地结果，不崩溃、不卡键盘。
   - OpenAI 兼容端点：`POST https://opencode.ai/inference/go/openai/v1/chat/completions`，`model` 默认 `deepseek-v4.1-flash`，`max_tokens: 3000`，`temperature: 0`，`reasoning_effort` 可选 `low`（默认）/ `none`；请求头带 `User-Agent: pi/1.10.0`、`x-opencode-client: pi`、`x-opencode-session: <随机 UUID>`。只接受回复里的汉字，且每字必须属于对应块的候选集合，否则回落本地。
   - 模型配置卡片包含 API Key（密码输入，可勾选显示）、AI 引擎、模型、推理强度（仅 OpenAI 兼容）、启用 AI、允许前文、保存、测试连接、状态行。
-- **键盘布局**：中文层 4 行 9 键：数字 1 标「补位/1」，2–9 带 ABC…WXYZ；左侧 ，。？ 标点列，右侧 ⌫、换读、回车；底行 123 / 中英 / 空格 / 符号 / 回车。英文 QWERTY、数字层、符号层保留。
+- **键盘布局**：中文层 4 行 9 键：数字 1 标「补位/1」，2–9 带 ABC…WXYZ；左侧 ，。？ 标点列，右侧 ⌫、换读、回车；底行符号 / 123 / 空格 / 中英 / 回车。英文 QWERTY、数字层、符号层保留。
 - **删键 / 空格 / 回车**：⌫ 有 buffer 时删一位并立即重算，长按清空；空格上屏当前读法（空 buffer 连按两次空格输入「。」）；回车有 buffer 时先上屏再执行发送/搜索/换行等 action。
 - 深浅色跟随系统；圆角键帽、功能键灰底、按下高亮、按键触感；五笔词库打包在 APK 内，离线可用。
 
 ## 启用步骤
 
-1. 安装 `yan-keyboard-v0.4.apk`（需要允许「安装未知来源应用」；debug 签名，个人自用）。
+1. 安装 `yan-keyboard-v0.5.apk`（需要允许「安装未知来源应用」；debug 签名，个人自用）。
 2. 打开「妍键盘」App，点「① 启用妍键盘」，在系统设置里打开「妍键盘」开关。
 3. 回到 App 点「② 选择输入法」，选择「妍键盘」（或在任意输入框弹出键盘后用系统键盘切换按钮切换）。
 4. 可选：在「模型配置（opencode）」填入自己的 opencode API Key；选择 AI 引擎（默认 Jev 1.16）点「保存设置」，可点「测试连接」确认。不填 Key 或关闭 AI 时纯本地五笔可用。
 5. 可选：按需勾选「允许随 AI 请求发送前文」和「启用个人记忆」（两者默认关闭）。
-6. 在 App 内「试一试」输入框试用，或到任意 App 输入框使用。
+6. 在 App 内「试一试」输入框试用，或到任意 App 输入框使用。首页的两份教程随时可查看，不依赖这些启用步骤。
 
 ## 隐私
 
@@ -87,8 +93,8 @@ Android 离线九键五笔输入法，内置 **Rime（librime 1.19.0 + octagram�
 2. `rime-data`（ubuntu-22.04）：编译同版本 Linux librime，下载并校验白霜来源四个词表，生成 `yan_t9` schema 并部署编译成 prebuilt 数据；冒烟测试不 deploy 直接加载。
 3. `build`（ubuntu-latest）：下载上述两个 artifact 注入 `app/src/main/assets/rime/` 与 `app/src/main/jniLibs/arm64-v8a/`，再跑 `gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace`。
 
-- JDK 17（temurin）+ Gradle 8.9 + AGP 8.7.3，`compileSdk 35`，`minSdk 26`，`targetSdk 35`，`versionName 0.4.0` / `versionCode 4`。
-- 产物：`yan-keyboard-v0.4.apk`（约 15 MB），作为 artifact `yan-keyboard-apk-v0.4` 上传。
+- JDK 17（temurin）+ Gradle 8.9 + AGP 8.7.3，`compileSdk 35`，`minSdk 26`，`targetSdk 35`，`versionName 0.5.0` / `versionCode 5`。
+- 产物：`yan-keyboard-v0.5.apk`（约 15 MB），作为 artifact `yan-keyboard-apk-v0.5` 上传。
 - 仓库不提交 21 MiB 词表二进制与 `.so`；本地直接 `gradle assembleDebug` 得到的是不含 Rime 的纯 Java 回退版，可正常使用但与 CI 产物不同。
 
 本地构建（需 Android SDK 35 + JDK 17）：
@@ -123,6 +129,8 @@ python3 tools/build_wubi_lexicon.py \
 ```
 app/src/main/java/com/yan/keyboard/
   KeyboardView.java        自绘键盘（中文五笔九键/英文 QWERTY/数字/符号，深浅色）
+  KeyboardGeometry.java    九键参考几何与短屏高度约束
+  TutorialActivity.java    离线教程阅读页（固定资产路径，无网络/JS）
   YanImeService.java       InputMethodService：buffer、本地五笔整句、换读、手误候选、AI 防抖请求、前文、个人记忆、上屏
   CandidatePool.java       Rime / Java 严格池与纠错池合并、去重及记忆加权
   WubiEngine.java          五笔 4 位码索引 + 每块候选 + beam 本地整句 + 严格/纠错通道
@@ -137,6 +145,7 @@ app/src/main/java/com/yan/keyboard/
   ModelClient.java         opencode Jev + OpenAI 兼容 HTTP 客户端（Key 由调用方传入）
   Json.java                无依赖 JSON 读写工具
   ModelSettings.java       本机模型设置（SharedPreferences）
+app/src/main/assets/tutorial/  五笔 86 版、九键五笔两份内置 HTML
 app/src/main/jni/          libyanrime.so 的 CMake + JNI 薄封装 + Find 模块
 tools/rime/                固定来源词表下载、yan_t9 schema 生成、rime_tool（deploy/query）
 ```

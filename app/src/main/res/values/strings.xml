@@ -3,4 +3,7 @@
     <string name="app_name">妍键盘</string>
     <string name="ime_label">妍键盘</string>
     <string name="subtype_cn">中文五笔九键</string>
+    <string name="tutorial_wubi">五笔教程</string>
+    <string name="tutorial_wubi9">9 键五笔教程</string>
+    <string name="tutorial_back">返回设置</string>
 </resources>

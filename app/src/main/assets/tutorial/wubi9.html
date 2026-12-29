@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>9 键五笔教程 · 妍键盘</title>
+<style>
+:root{color-scheme:light dark;--paper:#f6f7f2;--ink:#202822;--muted:#4d5e54;--panel:#fff;--line:#d5ded4;--green:#126045;--tint:#e2f1e6;--keybed:#e6eae2}
+@media(prefers-color-scheme:dark){:root{--paper:#151c18;--ink:#f2f5f0;--muted:#bac9be;--panel:#202b24;--line:#394d40;--green:#9fdfb8;--tint:#243d30;--keybed:#29382f}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.7 system-ui,sans-serif} main{max-width:42rem;margin:auto;padding:1.25rem clamp(.875rem,4vw,2rem) 2.5rem} h1,h2,p,figure{margin:0} h1{font-size:clamp(2rem,8vw,3rem);line-height:1.18;margin:.35rem 0 .7rem} h2{font-size:1.3rem;line-height:1.4;margin-bottom:.65rem} p+p{margin-top:.6rem} section{margin-top:2rem} .meta,figcaption,small{color:var(--muted)} .hero,.note{background:var(--tint);border-radius:1rem;padding:1rem} nav{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin-top:1rem} a{color:var(--green);text-underline-offset:.2em;display:inline-flex;align-items:center;min-height:2.75rem} .map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;list-style:none;padding:.5rem;margin:.8rem 0 .5rem;max-width:24rem;background:var(--keybed);border-radius:.85rem} .map li{min-width:0;background:var(--panel);border-radius:.5rem;box-shadow:0 1px 0 var(--line);text-align:center;line-height:1.15;padding:.38rem .15rem .45rem} .map b{font-size:1.35rem} .map small{display:block;margin-top:.18rem;overflow-wrap:anywhere;font-size:.79rem} .map li:first-child{background:var(--tint);color:var(--green)} code,kbd{color:var(--green);font-family:ui-monospace,monospace;font-weight:650} .conversion{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.7rem 0 0} .conversion div{min-width:0;text-align:center;border:1px solid var(--line);background:var(--panel);border-radius:.55rem;padding:.45rem .1rem} .conversion b,.conversion code{display:block} mark{background:var(--tint);color:var(--green);padding:0 .08em} figcaption{font-size:.87rem;margin-top:.4rem} ol{padding-left:1.3rem} ol li+li{margin-top:.45rem} .sequence{display:flex;flex-wrap:wrap;gap:.35rem .55rem;margin:.6rem 0;font-variant-numeric:tabular-nums} .sequence code{background:var(--panel);border:1px solid var(--line);border-radius:.4rem;padding:0 .45rem} dl{margin:.4rem 0} dl div{padding:.6rem 0;border-bottom:1px solid var(--line)} dt{font-weight:650} dd{margin:0} details{border:1px solid var(--line);border-radius:.7rem;background:var(--panel);margin:.55rem 0;padding:0 .7rem .1rem} summary{padding:.55rem .05rem;min-height:2.75rem;font-weight:650;cursor:pointer} details p{padding:0 .05rem .6rem} footer{border-top:1px solid var(--line);padding-top:1rem;margin-top:2rem;color:var(--muted);font-size:.87rem}
+</style>
+</head>
+<body><main>
+<header class="hero">
+<p class="meta">妍键盘 · 九键操作指南</p>
+<h1>四位一字，连着打</h1>
+<p>先把五笔 86 版的字母全码换成数字。不用停下来选词，输入框会随着你继续输入而更新整句。</p>
+</header>
+<nav aria-label="教程目录"><a href="#map">数字映射</a><a href="#typing">打一整句</a><a href="#keys">功能键</a><a href="#privacy">离线与隐私</a></nav>
+<section id="map">
+<h2>字母落在哪个数字键？</h2>
+<figure><ul class="map" aria-label="九键字母映射">
+<li><b>1</b><small>补位</small></li><li><b>2</b><small>ABC</small></li><li><b>3</b><small>DEF</small></li>
+<li><b>4</b><small>GHI</small></li><li><b>5</b><small>JKL</small></li><li><b>6</b><small>MNO</small></li>
+<li><b>7</b><small>PQRS</small></li><li><b>8</b><small>TUV</small></li><li><b>9</b><small>WXYZ</small></li>
+</ul><figcaption>每个字母只按一次对应数字，不用连按挑字母。1 不对应任何字母。</figcaption></figure>
+<p>每字固定四位。遇到三字母全码，换成三位数字，再在末尾补一个 <kbd>1</kbd>。不要用传统五笔的简码，也不要把整个词变成一组四位数字。</p>
+<div class="conversion" aria-label="单字转换示例">
+<div><b>你</b><code>WQIY</code><code>9749</code></div><div><b>好</b><code>VBG</code><code>824<mark>1</mark></code></div><div><b>中</b><code>KHK</code><code>545<mark>1</mark></code></div>
+</div>
+</section>
+<section id="typing">
+<h2>试打「今天天气怎么样」</h2>
+<ol>
+<li>回到妍键盘首页，启用并选择妍键盘，再点「试一试」。</li>
+<li>连续按下这些数字。下面的间隔只用于读教程，实际不要按空格。
+<div class="sequence" aria-label="今、天、天、气、怎、么、样的数字码"><code>9962</code><code>4341</code><code>4341</code><code>7621</code><code>8436</code><code>8281</code><code>7834</code></div></li>
+<li>一边打，一边看输入框里的整句。最后一组还没凑满四位时会暂时显示尾部数字；前面的字也可能随着后文改读。最多一轮 48 位数字，长文分段上屏。</li>
+<li>读法正确就按空格确认。错读但数字没错，就按 <kbd>↻</kbd> 换读，不必把整句删掉重打。</li>
+</ol>
+</section>
+<section id="keys">
+<h2>换读、上屏和回退</h2>
+<dl>
+<div><dt>↻ 换读</dt><dd>循环本地的整句候选，准确键码的读法优先。AI 已给出读法时，按换读可回到本地候选。</dd></div>
+<div><dt>空格</dt><dd>有正在组合的读法时确认上屏，不插入空格；没在组合时插入空格，中文模式下快速连按两次可变成「。」。</dd></div>
+<div><dt>回车 / 发送 / 搜索</dt><dd>先上屏尚未确认的文字，再执行当前输入框的动作；可能会直接发送。只想确认文字，用空格。</dd></div>
+<div><dt>⌫ 删除</dt><dd>组合时轻按删一位数字，长按清除整段组合。无组合时和普通退格一样删除已有文字，持续按住会连删。</dd></div>
+<div><dt>， 。 ？ / 符号 / 123 / 中/英</dt><dd>左列标点直接上屏（先确认当前读法）。底行可切符号、数字或英文 QWERTY。</dd></div>
+</dl>
+</section>
+<section>
+<h2>手误时先换读，再补按</h2>
+<p>本地会尝试一处横竖相邻误按。漏一位或把同一键连按了两次时，可以按 <kbd>↻</kbd> 或删除键，让键盘尝试重新分组。纠错候选排在严格码之后。如果找不到正确读法，删到出错处重新按，比继续换读更快。</p>
+</section>
+<section id="privacy">
+<h2>先离线输入，再决定是否联网</h2>
+<dl>
+<div><dt>本地词库</dt><dd>随 App 安装的 Rime＋白霜词库可离线给出整句读法，并与 Java 五笔候选合并。Rime 在 arm64 上运行；首次准备词库或 Rime 不可用时，Java 五笔继续工作。不需要账号或 API Key。</dd></div>
+<div><dt>个人记忆（默认关）</dt><dd>开启后，本机记住你用妍键盘确认上屏的部分中文词句，让常用读法更靠前。不读取历史聊天；可关闭，也可在首页清除。</dd></div>
+<div><dt>Jev 1.16 重排（可选）</dt><dd>配置 opencode API Key 且启用 AI 后，停顿约半秒会发当前键码和本地候选给 opencode，让 Jev 从中选较自然的整句。没有网络、超时或无有效回复时仍显示本地结果。关闭 AI 或不填 Key 即可只用离线输入。</dd></div>
+<div><dt>允许随 AI 请求发送前文（默认关）</dt><dd>只在 AI 已配置并开启前文选项时，取开始输入时光标前最多 120 个字符，遮盖链接、邮箱与字母数字串后随请求发送。汉字仍可保留，这不是匿名化；关闭就不会读取前文。密码、邮箱、网址和禁止个性化的输入框不启用 AI 或个人记忆。</dd></div>
+</dl>
+</section>
+<section>
+<h2>常见问题</h2>
+<details><summary>为什么四位按完还会读错？</summary><p>不同字母共用一个数字键，同一个数字码可能有多个字。试试接着打后文，或用换读找你想要的读法。</p></details>
+<details><summary>什么时候该打 1？</summary><p>三字母全码换成三位数字后，末尾补一个 1。例如好＝8241。要输入字面数字 1，请切到「123」。</p></details>
+<details><summary>换读几次也找不到这个字？</summary><p>核对 86 版全码、末笔识别码和补位。也可能是本地词库没有这个字，或者正确读法没有进入候选；AI 也不会替你补出词库之外的字。</p></details>
+</section>
+<footer>妍键盘内置教程 · 内容可离线阅读</footer>
+</main></body></html>

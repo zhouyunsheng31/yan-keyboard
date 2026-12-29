@@ -150,12 +150,12 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace
 
       - name: Copy APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk yan-keyboard-v0.4.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk yan-keyboard-v0.5.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: yan-keyboard-apk-v0.4
-          path: yan-keyboard-v0.4.apk
+          name: yan-keyboard-apk-v0.5
+          path: yan-keyboard-v0.5.apk
           if-no-files-found: error
           retention-days: 30

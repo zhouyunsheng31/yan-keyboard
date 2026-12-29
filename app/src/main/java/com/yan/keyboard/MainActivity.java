@@ -157,6 +157,18 @@ public class MainActivity extends Activity {
 
         root.addView(statusCard, cardLp());
 
+        LinearLayout guides = cardText("入门教程", "随时翻看，无需启用键盘或联网。",
+                cardBg, textPrimary, textSecondary);
+        Button wubiGuide = makeButton(getString(R.string.tutorial_wubi), textPrimary, accentText, false);
+        wubiGuide.setOnClickListener(view -> openTutorial(false));
+        guides.addView(wubiGuide, btnLp());
+        Button nineKeyGuide = makeButton(getString(R.string.tutorial_wubi9), textPrimary, accentText, false);
+        nineKeyGuide.setOnClickListener(view -> openTutorial(true));
+        LinearLayout.LayoutParams nineGuideLp = btnLp();
+        nineGuideLp.topMargin = dp(10);
+        guides.addView(nineKeyGuide, nineGuideLp);
+        root.addView(guides, cardLp());
+
         // Model configuration card (opencode)
         root.addView(buildModelCard(cardBg, textPrimary, textSecondary, accent, accentText),
                 cardLp());
@@ -198,19 +210,6 @@ public class MainActivity extends Activity {
         root.addView(test, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Usage card
-        root.addView(cardText("怎么用",
-                "• 五笔 9 键：字母→2-9（2=abc … 9=wxyz），每字 4 位数字码，3 码补 1\n"
-                        + "  例：你（wqiy）→ 9749，好（vbg）→ 8241；数字 1 只作补位\n"
-                        + "• 屏幕上的字会实时变成本地字频最佳的整句，不满 4 位时显示已输入数字\n"
-                        + "• 点「换读」循环读法（严格优先），漏按或连按时也可换读找回；空格上屏\n"
-                        + "• 配置 opencode API Key 并开启 AI 后，停顿约 0.5 秒会请模型按整句语义选字；"
-                        + "失败或超时自动回落本地读法\n"
-                        + "• 回车：有读数时先上屏，再发送/换行；无内容时换行\n"
-                        + "• ⌫ 删一位，长按清空当前读数\n"
-                        + "• 「中/英」切英文 QWERTY；「123」「符号」切数字符号层",
-                cardBg, textPrimary, textSecondary), cardLp());
-
         // Privacy card
         root.addView(cardText("隐私与说明",
                 "• 权限：仅 INTERNET（只用于连接 opencode 模型接口）\n"
@@ -230,6 +229,11 @@ public class MainActivity extends Activity {
         root.addView(footer);
 
         return scroll;
+    }
+
+    private void openTutorial(boolean nineKeys) {
+        startActivity(new Intent(this, TutorialActivity.class)
+                .putExtra(TutorialActivity.EXTRA_NINE_KEYS, nineKeys));
     }
 
     private LinearLayout buildModelCard(int cardBg, int textPrimary, int textSecondary,
@@ -606,7 +610,7 @@ public class MainActivity extends Activity {
         if (selected) {
             statusTitle.setText("已启用 · 当前正在使用");
             statusTitle.setTextColor(success);
-            statusDetail.setText("妍键盘已经是当前输入法。点上面的输入框就能直接试打；在任意 App 的输入框里也会默认唤起妍键盘。");
+            statusDetail.setText("妍键盘已经是当前输入法。点下方「试一试」的输入框就能直接试打；在任意 App 的输入框里也会默认唤起妍键盘。");
         } else if (enabled) {
             statusTitle.setText("已启用 · 还没切换过来");
             statusTitle.setTextColor(accent);

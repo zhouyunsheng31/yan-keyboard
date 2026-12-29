@@ -5,7 +5,6 @@ import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -34,7 +33,6 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     private static final long AI_DEBOUNCE_MS = 500L;
     private static final long DOUBLE_SPACE_MS = 380L;
 
-    private FrameLayout rootView;
     private KeyboardView keyboardView;
     private volatile WubiEngine engine;
     private boolean engineLoading = false;
@@ -188,13 +186,13 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public android.view.View onCreateInputView() {
-        rootView = new FrameLayout(this);
+        FrameLayout rootView = new FrameLayout(this);
         keyboardView = new KeyboardView(this);
         keyboardView.setListener(this);
         keyboardView.setMode(language);
         keyboardView.setEnterLabel(computeEnterLabel(getCurrentInputEditorInfo()));
         rootView.addView(keyboardView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, computeKeyboardHeight()));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (engine == null) startEngineLoad();
         return rootView;
     }
@@ -247,35 +245,10 @@ public class YanImeService extends InputMethodService implements KeyboardView.Li
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (rootView != null) {
-            ViewGroup.LayoutParams lp = rootView.getLayoutParams();
-            if (lp != null) {
-                lp.height = computeKeyboardHeight();
-                rootView.setLayoutParams(lp);
-            }
-            FrameLayout.LayoutParams klp = (FrameLayout.LayoutParams) keyboardView.getLayoutParams();
-            if (klp != null) {
-                klp.height = computeKeyboardHeight();
-                keyboardView.setLayoutParams(klp);
-            }
+        if (keyboardView != null) {
+            keyboardView.requestLayout();
+            keyboardView.invalidate();
         }
-        if (keyboardView != null) keyboardView.invalidate();
-    }
-
-    private int computeKeyboardHeight() {
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        int screenH = dm.heightPixels;
-        int screenW = dm.widthPixels;
-        boolean landscape = screenW > screenH;
-        float frac = landscape ? 0.42f : 0.36f;
-        int h = (int) (screenH * frac);
-        int min = (int) (190 * dm.density);
-        int max = (int) (330 * dm.density);
-        h = Math.max(min, Math.min(max, h));
-        h = Math.min(h, (int) (screenH * 0.5f));
-        h = Math.max(h, (int) (140 * dm.density));
-        h = Math.min(h, screenH);
-        return h;
     }
 
     private String computeEnterLabel(EditorInfo info) {
